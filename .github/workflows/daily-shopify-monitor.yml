@@ -2,7 +2,6 @@ name: Daily Shopify Price & Stock Monitor
 
 on:
   schedule:
-    # Runs daily at 09:00 UTC
     - cron: '0 9 * * *'
   workflow_dispatch:
     inputs:
@@ -26,6 +25,9 @@ concurrency:
 jobs:
   monitor:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shopify-price-stock-monitor
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,6 +41,7 @@ jobs:
         run: node --test tests/diff.test.mjs
 
       - name: Run Shopify Price & Stock Monitor
+        if: ${{ secrets.APIFY_TOKEN != '' }}
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -50,6 +53,7 @@ jobs:
           node src/monitor.mjs | tee monitor-report.json
 
       - name: Persist updated snapshots
+        if: ${{ secrets.APIFY_TOKEN != '' }}
         run: |
           if [ -n "$(git status --porcelain snapshots/)" ]; then
             git config user.name "github-actions[bot]"

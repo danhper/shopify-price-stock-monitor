@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "sitelens-ai": {
-      "url": "https://sitelens-ai.daniel-191.workers.dev/mcp"
+      "url": "https://signalbeam.dev/mcp"
     },
     "hiring-signals": {
-      "url": "https://hiring-signals.daniel-191.workers.dev/mcp"
+      "url": "https://hiring.signalbeam.dev/mcp"
     },
     "apify-danhper": {
       "url": "https://mcp.apify.com/?actors=danhper/shopify-store-intelligence,danhper/domain-lead-intelligence,danhper/ats-remote-jobs-engine",
