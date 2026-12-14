@@ -1,0 +1,23 @@
+{
+  "name": "shopify-price-stock-monitor",
+  "version": "1.0.0",
+  "description": "Zero-dependency Shopify price drop, restock, and catalog change monitor powered by Apify (danhper/shopify-store-intelligence).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "monitor": "node src/monitor.mjs",
+    "test": "node --test tests/diff.test.mjs"
+  },
+  "keywords": [
+    "shopify",
+    "price-monitor",
+    "stock-alerts",
+    "apify",
+    "ecommerce",
+    "slack",
+    "discord"
+  ]
+}

@@ -1,0 +1,223 @@
+{
+  "name": "B2B Domain Enrichment & DMARC/Tech Signal Pipeline (danhper/domain-lead-intelligence)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## B2B Domain Enrichment Pipeline\n\n**Actor:** `danhper/domain-lead-intelligence` (**$3.00 / 1,000 domains**)\n\n### Webhook Input Example\n```json\n{\n  \"domains\": [\"stripe.com\", \"linear.app\"],\n  \"targetTech\": [\"HubSpot\", \"Salesforce\", \"Shopify\", \"Stripe\"]\n}\n```\n### Setup\n1. Set `APIFY_TOKEN` in your n8n environment variables.\n2. Connect Slack in **Notify Sales Channel in Slack** (or remove it to use as a pure Webhook API).\n3. Trigger via `POST /webhook/b2b-domain-enrichment`.",
+        "height": 260,
+        "width": 440
+      },
+      "id": "note-domain-setup",
+      "name": "Setup & Usage Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [220, 80]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "b2b-domain-enrichment",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-domain-inbound",
+      "name": "Inbound Domains Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 420],
+      "webhookId": "b2b-domain-enrichment-danhper"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/danhper~domain-lead-intelligence/run-sync-get-dataset-items?timeout=120",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.APIFY_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ domains: Array.isArray($json.body?.domains) ? $json.body.domains : ($json.body?.domain ? [$json.body.domain] : ['stripe.com']), maxPagesPerDomain: $json.body?.maxPagesPerDomain ?? 3, includeDnsAudit: true, includeAiReadiness: true }) }}",
+        "options": {
+          "timeout": 150000
+        }
+      },
+      "id": "http-domain-apify",
+      "name": "Run Domain Lead Intelligence",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Score enriched B2B domains on DMARC/SPF deliverability posture, target tech stack, and AI/GEO readiness.\nconst webhookBody = $('Inbound Domains Webhook').first().json.body || {};\nconst defaultTargets = ['HubSpot', 'Salesforce', 'Shopify', 'Stripe', 'Klaviyo', 'Intercom', 'Segment'];\nconst targetTech = (Array.isArray(webhookBody.targetTech) && webhookBody.targetTech.length > 0\n  ? webhookBody.targetTech\n  : defaultTargets\n).map((t) => String(t).toLowerCase());\n\nconst records = $input.all().map((i) => i.json).filter((r) => r && r.domain);\nconst enrichedLeads = [];\nconst qualifiedAlerts = [];\n\nfor (const rec of records) {\n  const dmarcPolicy = rec.dns?.dmarc?.policy ?? null;\n  const spfStrictness = rec.dns?.spf?.strictness ?? 'none';\n  const deliverabilityScore = rec.dns?.deliverabilityScore ?? null;\n  const techNames = Array.isArray(rec.techStack?.names) ? rec.techStack.names : [];\n  const matchedTech = techNames.filter((name) => targetTech.includes(String(name).toLowerCase()));\n  const aiScore = rec.aiReadiness?.score ?? null;\n  const hasLlmsTxt = Boolean(rec.aiReadiness?.hasLlmsTxt);\n  const emails = Array.isArray(rec.contacts?.emails) ? rec.contacts.emails : [];\n\n  const signals = [];\n  if (!rec.dns?.dmarc?.present || dmarcPolicy === 'none') {\n    signals.push(`weak_dmarc:${dmarcPolicy ?? 'missing'}`);\n  }\n  if (typeof deliverabilityScore === 'number' && deliverabilityScore < 80) {\n    signals.push(`low_deliverability:${deliverabilityScore}/100`);\n  }\n  if (matchedTech.length > 0) {\n    signals.push(`tech_match:${matchedTech.join(',')}`);\n  }\n  if (typeof aiScore === 'number' && aiScore < 70) {\n    signals.push(`low_ai_readiness:${aiScore}/100`);\n  }\n\n  const lead = {\n    domain: rec.domain,\n    status: rec.status,\n    title: rec.company?.title ?? null,\n    emailProvider: rec.dns?.emailProvider ?? null,\n    dmarcPolicy: dmarcPolicy ?? 'missing',\n    spfStrictness,\n    deliverabilityScore,\n    aiReadinessScore: aiScore,\n    hasLlmsTxt,\n    techCount: techNames.length,\n    matchedTech,\n    publicEmails: emails.slice(0, 5),\n    linkedin: rec.contacts?.socials?.linkedin ?? null,\n    signals,\n    qualified: signals.length > 0,\n  };\n\n  enrichedLeads.push(lead);\n  if (lead.qualified) {\n    qualifiedAlerts.push(\n      `• *${lead.domain}* — Deliverability: *${lead.deliverabilityScore ?? 'N/A'}/100* (DMARC: \\`${lead.dmarcPolicy}\\`, MX: ${lead.emailProvider ?? 'unknown'}) | AI Score: *${lead.aiReadinessScore ?? 'N/A'}/100* | Tech: ${lead.matchedTech.length ? lead.matchedTech.join(', ') : 'none matched'} | Signals: \\`${lead.signals.join(', ')}\\``\n    );\n  }\n}\n\nconst slackText = [\n  `*B2B Domain Enrichment Complete (${qualifiedAlerts.length}/${enrichedLeads.length} qualified)*`,\n  '',\n  ...qualifiedAlerts.slice(0, 20),\n  '',\n  '_Powered by https://apify.com/danhper/domain-lead-intelligence ($3 / 1k domains) · Free single-domain audit: https://sitelens-ai.daniel-191.workers.dev_',\n].join('\\n');\n\nreturn [\n  {\n    json: {\n      enrichedCount: enrichedLeads.length,\n      qualifiedCount: qualifiedAlerts.length,\n      isQualifiedSignal: qualifiedAlerts.length > 0,\n      slackText,\n      leads: enrichedLeads,\n    },\n  },\n];"
+      },
+      "id": "code-domain-signals",
+      "name": "Filter DMARC & Tech Signals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-qualified-signal",
+              "leftValue": "={{ $json.isQualifiedSignal }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-domain-qualified",
+      "name": "Qualified Signal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1060, 420]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#outbound-signals"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {
+          "unfurl_links": false
+        }
+      },
+      "id": "slack-domain-signal",
+      "name": "Notify Sales Channel in Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1320, 340],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, enrichedCount: $('Filter DMARC & Tech Signals').first().json.enrichedCount, qualifiedCount: $('Filter DMARC & Tech Signals').first().json.qualifiedCount, leads: $('Filter DMARC & Tech Signals').first().json.leads }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-domain-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1580, 420]
+    }
+  ],
+  "connections": {
+    "Inbound Domains Webhook": {
+      "main": [
+        [
+          {
+            "node": "Run Domain Lead Intelligence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Domain Lead Intelligence": {
+      "main": [
+        [
+          {
+            "node": "Filter DMARC & Tech Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter DMARC & Tech Signals": {
+      "main": [
+        [
+          {
+            "node": "Qualified Signal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualified Signal?": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales Channel in Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sales Channel in Slack": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "2b0e9a10-2026-4d02-9a10-domain000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "b2b-enrichment"
+    },
+    {
+      "name": "dmarc"
+    },
+    {
+      "name": "apify"
+    }
+  ]
+}

@@ -1,0 +1,195 @@
+{
+  "name": "Daily ATS Hiring Signals & Salary Alerts (danhper/ats-remote-jobs-engine)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## ATS Hiring Signals Alerts\n\n**Actor:** `danhper/ats-remote-jobs-engine` (**$2.00 / 1,000 jobs**)\n**Free zero-slug discovery:** https://hiring-signals.daniel-191.workers.dev\n\n### Setup\n1. Set `APIFY_TOKEN` in your n8n environment variables.\n2. Edit `companyBoards` (Greenhouse, Lever, Ashby, SmartRecruiters) in **Run ATS & Remote Jobs Engine**.\n3. Customize `TARGET_KEYWORDS` and `MIN_SALARY_USD` in **Filter Keywords, Salary & Deduplicate**.\n4. Connect your Slack credential in **Post Hiring Signals to Slack**.",
+        "height": 250,
+        "width": 440
+      },
+      "id": "note-ats-setup",
+      "name": "Setup & Usage Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [220, 80]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "trigger-ats-daily",
+      "name": "Daily Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [260, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/danhper~ats-remote-jobs-engine/run-sync-get-dataset-items?timeout=120",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.APIFY_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"companyBoards\": [\n    \"ashby:linear\",\n    \"greenhouse:stripe\",\n    \"greenhouse:anthropic\",\n    \"greenhouse:cloudflare\"\n  ],\n  \"remoteBoards\": [],\n  \"postedWithinDays\": 2,\n  \"maxJobs\": 100,\n  \"includeFullDescription\": false\n}",
+        "options": {
+          "timeout": 150000
+        }
+      },
+      "id": "http-ats-apify",
+      "name": "Run ATS & Remote Jobs Engine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter ATS jobs by target keywords and optional minimum USD salary, deduplicating previously alerted job IDs.\nconst TARGET_KEYWORDS = ['ai', 'llm', 'rust', 'kubernetes', 'snowflake', 'staff', 'principal', 'security', 'enterprise ae'];\nconst MIN_SALARY_USD = 0; // e.g., set to 160000 to only alert on roles publishing >= $160k USD\n\nconst staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.seenJobIds)) staticData.seenJobIds = [];\nconst seenSet = new Set(staticData.seenJobIds);\n\nconst jobs = $input.all().map((i) => i.json).filter((j) => j && j.id && j.title);\nconst matched = [];\n\nfor (const job of jobs) {\n  if (seenSet.has(job.id)) continue;\n\n  const haystack = [\n    job.title,\n    job.company,\n    job.department,\n    job.location,\n    ...(Array.isArray(job.skills) ? job.skills : []),\n    ...(Array.isArray(job.tags) ? job.tags : []),\n    job.summary,\n  ]\n    .filter(Boolean)\n    .join(' ')\n    .toLowerCase();\n\n  const keywordHits = TARGET_KEYWORDS.filter((kw) => haystack.includes(kw.toLowerCase()));\n  if (TARGET_KEYWORDS.length > 0 && keywordHits.length === 0) continue;\n\n  const salaryTop = job.salaryMaxUsd ?? job.salaryMinUsd ?? null;\n  if (MIN_SALARY_USD > 0 && (!salaryTop || salaryTop < MIN_SALARY_USD)) continue;\n\n  matched.push({ ...job, keywordHits });\n  seenSet.add(job.id);\n}\n\n// Keep bounded history of the most recent 5,000 alerted job IDs\nstaticData.seenJobIds = Array.from(seenSet).slice(-5000);\n\nconst lines = [\n  `*Daily ATS Hiring Signals (${matched.length} new matching roles)*`,\n  '',\n];\n\nfor (const job of matched.slice(0, 20)) {\n  const salaryStr =\n    job.salaryMinUsd && job.salaryMaxUsd\n      ? `$${Math.round(job.salaryMinUsd / 1000)}k–$${Math.round(job.salaryMaxUsd / 1000)}k USD`\n      : job.salaryMinUsd\n        ? `$${Math.round(job.salaryMinUsd / 1000)}k+ USD`\n        : 'Salary unlisted';\n  const link = job.applyUrl || job.url;\n  lines.push(\n    `• *${job.company}* — <${link}|${job.title}> (${job.location || 'Unspecified'} · \\`${job.remoteScope || 'unknown'}\\` · ${salaryStr} · _${job.source}_) [hits: \\`${job.keywordHits.join(', ')}\\`]`\n  );\n}\n\nif (matched.length > 20) {\n  lines.push(`_…and ${matched.length - 20} more roles_`);\n}\n\nlines.push('', '_Powered by https://apify.com/danhper/ats-remote-jobs-engine ($2 / 1k jobs) · Zero-slug index: https://hiring-signals.daniel-191.workers.dev_');\n\nreturn [\n  {\n    json: {\n      hasMatches: matched.length > 0,\n      matchCount: matched.length,\n      slackText: lines.join('\\n'),\n      jobs: matched,\n    },\n  },\n];"
+      },
+      "id": "code-ats-filter",
+      "name": "Filter Keywords, Salary & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-matches",
+              "leftValue": "={{ $json.hasMatches }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-ats-matches",
+      "name": "Has Matching Jobs?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1040, 400]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#hiring-signals"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {
+          "unfurl_links": false
+        }
+      },
+      "id": "slack-ats-alert",
+      "name": "Post Hiring Signals to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1300, 380],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Run ATS & Remote Jobs Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run ATS & Remote Jobs Engine": {
+      "main": [
+        [
+          {
+            "node": "Filter Keywords, Salary & Deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Keywords, Salary & Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Has Matching Jobs?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Matching Jobs?": {
+      "main": [
+        [
+          {
+            "node": "Post Hiring Signals to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "3c0e9a10-2026-4d03-9a10-atsjobs000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "hiring-signals"
+    },
+    {
+      "name": "ats"
+    },
+    {
+      "name": "apify"
+    }
+  ]
+}

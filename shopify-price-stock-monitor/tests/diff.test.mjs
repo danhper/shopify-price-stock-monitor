@@ -1,0 +1,264 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  diffSnapshots,
+  formatDiscordPayload,
+  formatMarkdownSummary,
+  formatSlackBlocks,
+  shouldPreserveBaseline,
+} from '../src/diff.mjs';
+
+function makeProduct(id, overrides = {}) {
+  const handle = overrides.handle ?? `product-${id}`;
+  const variants = overrides.variants ?? [
+    {
+      id: id * 100 + 1,
+      title: 'Default / M',
+      sku: `SKU-${id}-M`,
+      price: 100,
+      compareAtPrice: null,
+      available: true,
+      grams: 300,
+    },
+  ];
+  const prices = variants.map((v) => v.price).filter((p) => typeof p === 'number');
+  return {
+    recordType: 'product',
+    storeDomain: overrides.storeDomain ?? 'allbirds.com',
+    productId: id,
+    handle,
+    title: overrides.title ?? `Wool Runner ${id}`,
+    url: overrides.url ?? `https://www.allbirds.com/products/${handle}`,
+    vendor: overrides.vendor ?? 'Allbirds',
+    productType: overrides.productType ?? 'Shoes',
+    tags: overrides.tags ?? ['runners'],
+    publishedAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-12-14T00:00:00Z',
+    inStock: variants.some((v) => v.available === true),
+    priceMin: prices.length ? Math.min(...prices) : null,
+    priceMax: prices.length ? Math.max(...prices) : null,
+    compareAtPriceMax: null,
+    maxDiscountPct: null,
+    currency: overrides.currency ?? 'USD',
+    variantCount: variants.length,
+    variants,
+    images: [],
+    descriptionText: 'Comfortable merino wool runner.',
+  };
+}
+
+function makeSnapshot(products, overrides = {}) {
+  return {
+    storeDomain: overrides.storeDomain ?? 'allbirds.com',
+    capturedAt: overrides.capturedAt ?? '2026-12-14T09:00:00.000Z',
+    incomplete: overrides.incomplete ?? false,
+    incompleteReasons: overrides.incompleteReasons ?? [],
+    maxProductsPerStore: overrides.maxProductsPerStore ?? 500,
+    products,
+  };
+}
+
+describe('diffSnapshots — core change detection', () => {
+  it('returns baseline report with zero alerts when no previous snapshot exists', () => {
+    const current = makeSnapshot([makeProduct(1), makeProduct(2)]);
+    const diff = diffSnapshots(null, current);
+
+    assert.equal(diff.isBaseline, true);
+    assert.equal(diff.currentProductCount, 2);
+    assert.equal(diff.events.length, 0);
+    assert.equal(diff.summary.totalEvents, 0);
+    assert.equal(shouldPreserveBaseline(diff), false);
+  });
+
+  it('detects price_drop and price_increase across variants with exact percentages', () => {
+    const prev = makeSnapshot([
+      makeProduct(1, {
+        title: 'Tree Dasher 2',
+        variants: [
+          { id: 101, title: 'Black / 10', sku: 'TD2-BLK-10', price: 135, compareAtPrice: null, available: true, grams: 400 },
+          { id: 102, title: 'White / 10', sku: 'TD2-WHT-10', price: 100, compareAtPrice: null, available: true, grams: 400 },
+        ],
+      }),
+    ]);
+
+    const curr = makeSnapshot([
+      makeProduct(1, {
+        title: 'Tree Dasher 2',
+        variants: [
+          { id: 101, title: 'Black / 10', sku: 'TD2-BLK-10', price: 108, compareAtPrice: 135, available: true, grams: 400 },
+          { id: 102, title: 'White / 10', sku: 'TD2-WHT-10', price: 115, compareAtPrice: null, available: true, grams: 400 },
+        ],
+      }),
+    ]);
+
+    const diff = diffSnapshots(prev, curr);
+    assert.equal(diff.summary.priceDrops, 1);
+    assert.equal(diff.summary.priceIncreases, 1);
+
+    const drop = diff.events.find((e) => e.type === 'price_drop');
+    assert.equal(drop.sku, 'TD2-BLK-10');
+    assert.equal(drop.oldPrice, 135);
+    assert.equal(drop.newPrice, 108);
+    assert.equal(drop.priceDelta, -27);
+    assert.equal(drop.pctChange, -20);
+    assert.equal(drop.compareAtPrice, 135);
+
+    const increase = diff.events.find((e) => e.type === 'price_increase');
+    assert.equal(increase.sku, 'TD2-WHT-10');
+    assert.equal(increase.oldPrice, 100);
+    assert.equal(increase.newPrice, 115);
+    assert.equal(increase.priceDelta, 15);
+    assert.equal(increase.pctChange, 15);
+  });
+
+  it('detects restock (false -> true) and out_of_stock (true -> false) while ignoring unknown availability', () => {
+    const prev = makeSnapshot([
+      makeProduct(1, {
+        variants: [
+          { id: 201, title: 'Size 9', sku: 'SKU-9', price: 98, compareAtPrice: null, available: false, grams: 300 },
+          { id: 202, title: 'Size 10', sku: 'SKU-10', price: 98, compareAtPrice: null, available: true, grams: 300 },
+          { id: 203, title: 'Size 11', sku: 'SKU-11', price: 98, compareAtPrice: null, available: null, grams: 300 },
+        ],
+      }),
+    ]);
+
+    const curr = makeSnapshot([
+      makeProduct(1, {
+        variants: [
+          { id: 201, title: 'Size 9', sku: 'SKU-9', price: 98, compareAtPrice: null, available: true, grams: 300 },
+          { id: 202, title: 'Size 10', sku: 'SKU-10', price: 98, compareAtPrice: null, available: false, grams: 300 },
+          { id: 203, title: 'Size 11', sku: 'SKU-11', price: 98, compareAtPrice: null, available: true, grams: 300 },
+        ],
+      }),
+    ]);
+
+    const diff = diffSnapshots(prev, curr);
+    assert.equal(diff.summary.restocks, 1);
+    assert.equal(diff.summary.outOfStock, 1);
+    assert.equal(diff.summary.totalEvents, 2);
+
+    const restock = diff.events.find((e) => e.type === 'restock');
+    assert.equal(restock.variantId, 201);
+    assert.equal(restock.oldAvailable, false);
+    assert.equal(restock.newAvailable, true);
+
+    const oos = diff.events.find((e) => e.type === 'out_of_stock');
+    assert.equal(oos.variantId, 202);
+    assert.equal(oos.oldAvailable, true);
+    assert.equal(oos.newAvailable, false);
+  });
+
+  it('detects new_product and removed_product on complete snapshots within normal drop bounds', () => {
+    const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
+    // Remove product #10 (10% drop <= 40%) and add product #11
+    const currProducts = [...prevProducts.slice(0, 9), makeProduct(11, { title: 'Wool Piper Go' })];
+
+    const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot(currProducts));
+
+    assert.equal(diff.summary.removalsSuppressed, false);
+    assert.equal(diff.summary.newProducts, 1);
+    assert.equal(diff.summary.removedProducts, 1);
+    assert.equal(diff.events.find((e) => e.type === 'new_product')?.productId, 11);
+    assert.equal(diff.events.find((e) => e.type === 'removed_product')?.productId, 10);
+    assert.equal(shouldPreserveBaseline(diff), false);
+  });
+});
+
+describe('diffSnapshots — CRITICAL removal suppression guards', () => {
+  it('suppresses removed_product alerts when currentSnapshot.incomplete === true', () => {
+    const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
+    // Product #10 missing + product #1 has a real price drop, but current snapshot is flagged incomplete
+    const currProducts = [
+      makeProduct(1, {
+        variants: [
+          { id: 101, title: 'Default / M', sku: 'SKU-1-M', price: 80, compareAtPrice: 100, available: true, grams: 300 },
+        ],
+      }),
+      ...prevProducts.slice(1, 9),
+    ];
+
+    const diff = diffSnapshots(
+      makeSnapshot(prevProducts),
+      makeSnapshot(currProducts, { incomplete: true, incompleteReasons: ['hit_max_products_cap_500'] }),
+    );
+
+    assert.equal(diff.summary.removalsSuppressed, true);
+    assert.ok(diff.summary.suppressionReasons.includes('current_snapshot_incomplete'));
+    assert.equal(diff.summary.removedProducts, 0);
+    assert.equal(diff.summary.removedProductsSuppressed, 1);
+    assert.equal(diff.events.filter((e) => e.type === 'removed_product').length, 0);
+
+    // Real price drop on fetched product #1 is still surfaced
+    assert.equal(diff.summary.priceDrops, 1);
+    assert.equal(shouldPreserveBaseline(diff), true);
+  });
+
+  it('suppresses removed_product alerts when current product count drops by >40% unexpectedly', () => {
+    const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
+    // Only 5 products returned (50% drop > 40% threshold), even though incomplete flag is false
+    const currProducts = prevProducts.slice(0, 5);
+
+    const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot(currProducts, { incomplete: false }));
+
+    assert.equal(diff.summary.removalsSuppressed, true);
+    assert.equal(diff.summary.removedProducts, 0);
+    assert.equal(diff.summary.removedProductsSuppressed, 5);
+    assert.equal(diff.events.filter((e) => e.type === 'removed_product').length, 0);
+    assert.match(diff.summary.suppressionReasons[0], /unexpected_count_drop_50pct_exceeds_40pct/);
+    assert.equal(shouldPreserveBaseline(diff), true);
+  });
+
+  it('suppresses removed_product alerts when current snapshot is empty (100% drop)', () => {
+    const prevProducts = Array.from({ length: 5 }, (_, idx) => makeProduct(idx + 1));
+    const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot([]));
+
+    assert.equal(diff.summary.removalsSuppressed, true);
+    assert.equal(diff.summary.removedProducts, 0);
+    assert.equal(diff.summary.removedProductsSuppressed, 5);
+    assert.equal(shouldPreserveBaseline(diff), true);
+  });
+
+  it('allows removal alerts at exact 40% boundary (not strictly greater than 40%) on complete snapshot', () => {
+    const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
+    // 6 remaining = 40% drop (not > 40%)
+    const currProducts = prevProducts.slice(0, 6);
+
+    const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot(currProducts, { incomplete: false }));
+
+    assert.equal(diff.summary.removalsSuppressed, false);
+    assert.equal(diff.summary.removedProducts, 4);
+    assert.equal(shouldPreserveBaseline(diff), false);
+  });
+});
+
+describe('formatters — Slack, Discord, and Markdown', () => {
+  it('formats concise Slack Block Kit, Discord Embed, and Markdown summaries including suppression warnings', () => {
+    const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
+    const currProducts = [
+      makeProduct(1, {
+        title: 'Wool Runner Go',
+        variants: [
+          { id: 101, title: 'Navy / 10', sku: 'WRG-NVY-10', price: 79, compareAtPrice: 110, available: true, grams: 350 },
+        ],
+      }),
+      ...prevProducts.slice(1, 5),
+    ];
+
+    const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot(currProducts));
+    const slack = formatSlackBlocks(diff);
+    const discord = formatDiscordPayload(diff);
+    const markdown = formatMarkdownSummary(diff);
+
+    assert.ok(Array.isArray(slack.blocks));
+    assert.ok(slack.text.includes('allbirds.com'));
+    assert.ok(slack.blocks.some((b) => b.text?.text?.includes('Removal alerts suppressed')));
+    assert.ok(slack.blocks.some((b) => b.text?.text?.includes('WRG-NVY-10')));
+
+    assert.equal(discord.embeds.length, 1);
+    assert.ok(discord.embeds[0].description.includes('Removal alerts suppressed'));
+    assert.ok(discord.embeds[0].description.includes('$79.00'));
+
+    assert.ok(markdown.includes('Price Drops (1)'));
+    assert.ok(markdown.includes('Removal alerts suppressed'));
+  });
+});

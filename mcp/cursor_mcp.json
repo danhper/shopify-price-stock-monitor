@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "sitelens-ai": {
+      "url": "https://sitelens-ai.daniel-191.workers.dev/mcp"
+    },
+    "hiring-signals": {
+      "url": "https://hiring-signals.daniel-191.workers.dev/mcp"
+    },
+    "apify-danhper": {
+      "url": "https://mcp.apify.com/?actors=danhper/shopify-store-intelligence,danhper/domain-lead-intelligence,danhper/ats-remote-jobs-engine",
+      "headers": {
+        "Authorization": "Bearer apify_api_REPLACE_WITH_YOUR_TOKEN"
+      }
+    }
+  }
+}

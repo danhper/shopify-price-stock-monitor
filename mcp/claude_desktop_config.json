@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "sitelens-ai": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://sitelens-ai.daniel-191.workers.dev/mcp"
+      ]
+    },
+    "hiring-signals": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://hiring-signals.daniel-191.workers.dev/mcp"
+      ]
+    },
+    "apify-danhper": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@apify/actors-mcp-server",
+        "--actors",
+        "danhper/shopify-store-intelligence,danhper/domain-lead-intelligence,danhper/ats-remote-jobs-engine"
+      ],
+      "env": {
+        "APIFY_TOKEN": "apify_api_REPLACE_WITH_YOUR_TOKEN"
+      }
+    }
+  }
+}

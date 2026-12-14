@@ -1,0 +1,606 @@
+/**
+ * Deterministic snapshot diff engine for Shopify product catalogs exported by
+ * `danhper/shopify-store-intelligence` (`catalog_only` mode).
+ *
+ * Zero external dependencies — Node.js 22+ ESM.
+ */
+
+export const DEFAULT_MAX_REMOVAL_DROP_RATIO = 0.4;
+
+const EVENT_PRIORITY = {
+  price_drop: 1,
+  restock: 2,
+  out_of_stock: 3,
+  price_increase: 4,
+  new_product: 5,
+  removed_product: 6,
+};
+
+/**
+ * Normalize a raw snapshot object or array of ProductRecords into a canonical shape.
+ *
+ * @param {object | Array | null | undefined} input
+ * @returns {{
+ *   storeDomain: string | null,
+ *   capturedAt: string | null,
+ *   incomplete: boolean,
+ *   incompleteReasons: string[],
+ *   maxProductsPerStore: number | null,
+ *   products: Array<object>
+ * }}
+ */
+export function normalizeSnapshot(input) {
+  if (!input) {
+    return {
+      storeDomain: null,
+      capturedAt: null,
+      incomplete: false,
+      incompleteReasons: [],
+      maxProductsPerStore: null,
+      products: [],
+    };
+  }
+
+  if (Array.isArray(input)) {
+    const products = input.filter((item) => item && (!item.recordType || item.recordType === 'product'));
+    return {
+      storeDomain: products[0]?.storeDomain ?? null,
+      capturedAt: null,
+      incomplete: false,
+      incompleteReasons: [],
+      maxProductsPerStore: null,
+      products,
+    };
+  }
+
+  const rawProducts = Array.isArray(input.products) ? input.products : [];
+  const products = rawProducts.filter((item) => item && (!item.recordType || item.recordType === 'product'));
+
+  return {
+    storeDomain: input.storeDomain ?? products[0]?.storeDomain ?? null,
+    capturedAt: input.capturedAt ?? null,
+    incomplete: Boolean(input.incomplete),
+    incompleteReasons: Array.isArray(input.incompleteReasons) ? [...input.incompleteReasons] : [],
+    maxProductsPerStore:
+      typeof input.maxProductsPerStore === 'number' && Number.isFinite(input.maxProductsPerStore)
+        ? input.maxProductsPerStore
+        : null,
+    products,
+  };
+}
+
+function getProductKey(product) {
+  if (product.productId !== undefined && product.productId !== null) {
+    return `id:${product.productId}`;
+  }
+  if (product.handle) {
+    return `handle:${String(product.handle).toLowerCase()}`;
+  }
+  return `title:${String(product.title ?? '').toLowerCase()}`;
+}
+
+function getVariantKey(variant, index) {
+  if (variant.id !== undefined && variant.id !== null) {
+    return `id:${variant.id}`;
+  }
+  if (variant.sku) {
+    return `sku:${String(variant.sku).trim()}`;
+  }
+  if (variant.title) {
+    return `title:${String(variant.title).trim().toLowerCase()}`;
+  }
+  return `idx:${index}`;
+}
+
+function toFinitePrice(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100) / 100;
+}
+
+function roundTwo(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function formatMoney(amount, currency) {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) return 'N/A';
+  const code = currency ? String(currency).toUpperCase() : '';
+  const fixed = amount.toFixed(2);
+  if (code === 'USD') return `$${fixed}`;
+  if (code === 'EUR') return `€${fixed}`;
+  if (code === 'GBP') return `£${fixed}`;
+  return code ? `${code} ${fixed}` : fixed;
+}
+
+function compareEvents(a, b) {
+  const prioDiff = (EVENT_PRIORITY[a.type] ?? 99) - (EVENT_PRIORITY[b.type] ?? 99);
+  if (prioDiff !== 0) return prioDiff;
+
+  // Largest price drops / increases first for readability
+  if ((a.type === 'price_drop' || a.type === 'price_increase') && a.pctChange !== b.pctChange) {
+    return Math.abs(b.pctChange ?? 0) - Math.abs(a.pctChange ?? 0);
+  }
+
+  const titleCmp = String(a.productTitle ?? '').localeCompare(String(b.productTitle ?? ''));
+  if (titleCmp !== 0) return titleCmp;
+
+  const variantCmp = String(a.variantTitle ?? '').localeCompare(String(b.variantTitle ?? ''));
+  if (variantCmp !== 0) return variantCmp;
+
+  return String(a.variantId ?? a.productId ?? '').localeCompare(String(b.variantId ?? b.productId ?? ''));
+}
+
+/**
+ * Compare a previous Shopify catalog snapshot against a current snapshot.
+ *
+ * CRITICAL GUARD:
+ * Suppresses `removed_product` alerts whenever:
+ *   1. `currentSnapshot.incomplete === true`, OR
+ *   2. Current product count drops by >40% (configurable via `maxRemovalDropRatio`)
+ *      relative to the previous snapshot count.
+ *
+ * @param {object | Array | null | undefined} previousInput
+ * @param {object | Array} currentInput
+ * @param {{ maxRemovalDropRatio?: number, minPriceDelta?: number }} [options]
+ */
+export function diffSnapshots(previousInput, currentInput, options = {}) {
+  const maxRemovalDropRatio =
+    typeof options.maxRemovalDropRatio === 'number' && Number.isFinite(options.maxRemovalDropRatio)
+      ? options.maxRemovalDropRatio
+      : DEFAULT_MAX_REMOVAL_DROP_RATIO;
+  const minPriceDelta =
+    typeof options.minPriceDelta === 'number' && Number.isFinite(options.minPriceDelta)
+      ? options.minPriceDelta
+      : 0.01;
+
+  const current = normalizeSnapshot(currentInput);
+  const storeDomain = current.storeDomain ?? normalizeSnapshot(previousInput).storeDomain ?? 'unknown-store';
+
+  // First run: establish baseline without emitting false alerts
+  if (!previousInput) {
+    return {
+      storeDomain,
+      isBaseline: true,
+      previousCapturedAt: null,
+      currentCapturedAt: current.capturedAt,
+      previousProductCount: 0,
+      currentProductCount: current.products.length,
+      currentIncomplete: current.incomplete,
+      events: [],
+      summary: {
+        totalEvents: 0,
+        priceDrops: 0,
+        priceIncreases: 0,
+        restocks: 0,
+        outOfStock: 0,
+        newProducts: 0,
+        removedProducts: 0,
+        removedProductsSuppressed: 0,
+        removalsSuppressed: false,
+        suppressionReasons: [],
+      },
+    };
+  }
+
+  const previous = normalizeSnapshot(previousInput);
+  const previousCount = previous.products.length;
+  const currentCount = current.products.length;
+
+  const prevProductMap = new Map();
+  for (const product of previous.products) {
+    prevProductMap.set(getProductKey(product), product);
+  }
+
+  const currProductMap = new Map();
+  for (const product of current.products) {
+    currProductMap.set(getProductKey(product), product);
+  }
+
+  // Evaluate removal suppression guard
+  const suppressionReasons = [];
+  if (current.incomplete) {
+    suppressionReasons.push('current_snapshot_incomplete');
+  }
+  if (previousCount > 0) {
+    const dropRatio = (previousCount - currentCount) / previousCount;
+    if (dropRatio > maxRemovalDropRatio) {
+      suppressionReasons.push(
+        `unexpected_count_drop_${Math.round(dropRatio * 100)}pct_exceeds_${Math.round(maxRemovalDropRatio * 100)}pct`,
+      );
+    }
+  }
+  const removalsSuppressed = suppressionReasons.length > 0;
+
+  const events = [];
+  let removedProductsSuppressed = 0;
+
+  // 1. Detect new products and variant-level price / stock transitions
+  for (const [productKey, currProduct] of currProductMap.entries()) {
+    const prevProduct = prevProductMap.get(productKey);
+
+    if (!prevProduct) {
+      events.push({
+        type: 'new_product',
+        storeDomain: currProduct.storeDomain ?? storeDomain,
+        productId: currProduct.productId ?? null,
+        handle: currProduct.handle ?? null,
+        productTitle: currProduct.title ?? currProduct.handle ?? 'Untitled Product',
+        url: currProduct.url ?? null,
+        vendor: currProduct.vendor ?? null,
+        productType: currProduct.productType ?? null,
+        currency: currProduct.currency ?? null,
+        priceMin: toFinitePrice(currProduct.priceMin),
+        priceMax: toFinitePrice(currProduct.priceMax),
+        inStock: typeof currProduct.inStock === 'boolean' ? currProduct.inStock : null,
+        variantCount: Array.isArray(currProduct.variants) ? currProduct.variants.length : 0,
+      });
+      continue;
+    }
+
+    const prevVariants = Array.isArray(prevProduct.variants) ? prevProduct.variants : [];
+    const currVariants = Array.isArray(currProduct.variants) ? currProduct.variants : [];
+
+    const prevVariantMap = new Map();
+    prevVariants.forEach((v, idx) => {
+      prevVariantMap.set(getVariantKey(v, idx), v);
+    });
+
+    const currency = currProduct.currency ?? prevProduct.currency ?? null;
+
+    currVariants.forEach((currVariant, idx) => {
+      const variantKey = getVariantKey(currVariant, idx);
+      const prevVariant = prevVariantMap.get(variantKey);
+      if (!prevVariant) return;
+
+      const base = {
+        storeDomain: currProduct.storeDomain ?? storeDomain,
+        productId: currProduct.productId ?? null,
+        handle: currProduct.handle ?? null,
+        productTitle: currProduct.title ?? currProduct.handle ?? 'Untitled Product',
+        url: currProduct.url ?? null,
+        variantId: currVariant.id ?? null,
+        variantTitle: currVariant.title ?? 'Default Title',
+        sku: currVariant.sku ?? null,
+        currency,
+      };
+
+      // Price comparison (only when both prices are valid numbers)
+      const oldPrice = toFinitePrice(prevVariant.price);
+      const newPrice = toFinitePrice(currVariant.price);
+      if (oldPrice !== null && newPrice !== null) {
+        const delta = roundTwo(newPrice - oldPrice);
+        if (Math.abs(delta) >= minPriceDelta) {
+          const pctChange = oldPrice > 0 ? roundTwo((delta / oldPrice) * 100) : null;
+          events.push({
+            ...base,
+            type: delta < 0 ? 'price_drop' : 'price_increase',
+            oldPrice,
+            newPrice,
+            priceDelta: delta,
+            pctChange,
+            compareAtPrice: toFinitePrice(currVariant.compareAtPrice),
+            available: typeof currVariant.available === 'boolean' ? currVariant.available : null,
+          });
+        }
+      }
+
+      // Stock availability transitions (strict boolean checks to ignore unknown/null)
+      if (prevVariant.available === false && currVariant.available === true) {
+        events.push({
+          ...base,
+          type: 'restock',
+          price: newPrice,
+          oldAvailable: false,
+          newAvailable: true,
+        });
+      } else if (prevVariant.available === true && currVariant.available === false) {
+        events.push({
+          ...base,
+          type: 'out_of_stock',
+          price: newPrice,
+          oldAvailable: true,
+          newAvailable: false,
+        });
+      }
+    });
+  }
+
+  // 2. Detect removed products (guarded against incomplete/truncated snapshots)
+  for (const [productKey, prevProduct] of prevProductMap.entries()) {
+    if (currProductMap.has(productKey)) continue;
+
+    if (removalsSuppressed) {
+      removedProductsSuppressed += 1;
+      continue;
+    }
+
+    events.push({
+      type: 'removed_product',
+      storeDomain: prevProduct.storeDomain ?? storeDomain,
+      productId: prevProduct.productId ?? null,
+      handle: prevProduct.handle ?? null,
+      productTitle: prevProduct.title ?? prevProduct.handle ?? 'Untitled Product',
+      url: prevProduct.url ?? null,
+      vendor: prevProduct.vendor ?? null,
+      productType: prevProduct.productType ?? null,
+      currency: prevProduct.currency ?? null,
+      lastPriceMin: toFinitePrice(prevProduct.priceMin),
+      lastPriceMax: toFinitePrice(prevProduct.priceMax),
+    });
+  }
+
+  events.sort(compareEvents);
+
+  const summary = {
+    totalEvents: events.length,
+    priceDrops: events.filter((e) => e.type === 'price_drop').length,
+    priceIncreases: events.filter((e) => e.type === 'price_increase').length,
+    restocks: events.filter((e) => e.type === 'restock').length,
+    outOfStock: events.filter((e) => e.type === 'out_of_stock').length,
+    newProducts: events.filter((e) => e.type === 'new_product').length,
+    removedProducts: events.filter((e) => e.type === 'removed_product').length,
+    removedProductsSuppressed,
+    removalsSuppressed,
+    suppressionReasons,
+  };
+
+  return {
+    storeDomain,
+    isBaseline: false,
+    previousCapturedAt: previous.capturedAt,
+    currentCapturedAt: current.capturedAt,
+    previousProductCount: previousCount,
+    currentProductCount: currentCount,
+    currentIncomplete: current.incomplete,
+    events,
+    summary,
+  };
+}
+
+/**
+ * Determine whether the existing baseline snapshot must be preserved instead of overwritten.
+ * Never overwrite a healthy baseline with an incomplete or unexpectedly truncated scrape.
+ *
+ * @param {ReturnType<typeof diffSnapshots>} diffResult
+ * @returns {boolean}
+ */
+export function shouldPreserveBaseline(diffResult) {
+  if (!diffResult) return true;
+  if (diffResult.currentIncomplete) return true;
+  if (diffResult.summary?.removalsSuppressed) return true;
+  return false;
+}
+
+function formatEventLine(event, style = 'slack') {
+  const link = (label, url) => {
+    if (!url) return label;
+    return style === 'slack' ? `<${url}|${label}>` : `[${label}](${url})`;
+  };
+  const bold = (text) => (style === 'slack' ? `*${text}*` : `**${text}**`);
+
+  const titleLink = link(event.productTitle, event.url);
+  const variantSuffix =
+    event.variantTitle && event.variantTitle !== 'Default Title' ? ` (${event.variantTitle})` : '';
+  const skuSuffix = event.sku ? ` \`${event.sku}\`` : '';
+
+  switch (event.type) {
+    case 'price_drop': {
+      const pct = event.pctChange !== null ? ` (${event.pctChange}%)` : '';
+      return `• 🔻 ${titleLink}${variantSuffix}${skuSuffix}: ${formatMoney(event.oldPrice, event.currency)} → ${bold(formatMoney(event.newPrice, event.currency))}${pct}`;
+    }
+    case 'price_increase': {
+      const pct = event.pctChange !== null ? ` (+${event.pctChange}%)` : '';
+      return `• 🔺 ${titleLink}${variantSuffix}${skuSuffix}: ${formatMoney(event.oldPrice, event.currency)} → ${bold(formatMoney(event.newPrice, event.currency))}${pct}`;
+    }
+    case 'restock':
+      return `• ✅ ${titleLink}${variantSuffix}${skuSuffix}: Back in stock (${formatMoney(event.price, event.currency)})`;
+    case 'out_of_stock':
+      return `• 🚫 ${titleLink}${variantSuffix}${skuSuffix}: Out of stock (${formatMoney(event.price, event.currency)})`;
+    case 'new_product':
+      return `• 🆕 ${titleLink}: New product (${formatMoney(event.priceMin, event.currency)}, ${event.variantCount} variants)`;
+    case 'removed_product':
+      return `• 🗑️ ${titleLink}: Removed from catalog (last ${formatMoney(event.lastPriceMin, event.currency)})`;
+    default:
+      return `• ${titleLink}`;
+  }
+}
+
+/**
+ * Format a concise Markdown summary suitable for Discord, GitHub Actions job summaries, or logs.
+ *
+ * @param {ReturnType<typeof diffSnapshots>} diffResult
+ * @param {{ maxItemsPerSection?: number, style?: 'markdown' | 'slack' }} [options]
+ */
+export function formatMarkdownSummary(diffResult, options = {}) {
+  const maxItemsPerSection = options.maxItemsPerSection ?? 10;
+  const style = options.style ?? 'markdown';
+  const bold = (text) => (style === 'slack' ? `*${text}*` : `**${text}**`);
+  const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
+
+  const lines = [];
+  lines.push(`${bold(`Shopify Catalog Monitor — ${storeDomain}`)}`);
+
+  if (diffResult.isBaseline) {
+    lines.push(`Baseline snapshot saved (${currentProductCount} products). Change alerts will fire on the next run.`);
+    return lines.join('\n');
+  }
+
+  const statParts = [
+    `Products: ${previousProductCount} → ${currentProductCount}`,
+    `🔻 Drops: ${summary.priceDrops}`,
+    `🔺 Increases: ${summary.priceIncreases}`,
+    `✅ Restocks: ${summary.restocks}`,
+    `🚫 OOS: ${summary.outOfStock}`,
+    `🆕 New: ${summary.newProducts}`,
+    `🗑️ Removed: ${summary.removedProducts}`,
+  ];
+  lines.push(statParts.join(' · '));
+
+  if (summary.removalsSuppressed) {
+    lines.push(
+      `⚠️ ${bold('Removal alerts suppressed')} (${summary.removedProductsSuppressed} missing products hidden; reasons: ${summary.suppressionReasons.join(', ')}). Previous baseline preserved.`,
+    );
+  }
+
+  if (events.length === 0) {
+    lines.push('No price or stock changes detected.');
+    return lines.join('\n');
+  }
+
+  const sections = [
+    ['price_drop', 'Price Drops'],
+    ['restock', 'Restocks'],
+    ['out_of_stock', 'Out of Stock'],
+    ['price_increase', 'Price Increases'],
+    ['new_product', 'New Products'],
+    ['removed_product', 'Removed Products'],
+  ];
+
+  for (const [type, heading] of sections) {
+    const group = events.filter((e) => e.type === type);
+    if (group.length === 0) continue;
+    lines.push('');
+    lines.push(`${bold(`${heading} (${group.length})`)}`);
+    for (const item of group.slice(0, maxItemsPerSection)) {
+      lines.push(formatEventLine(item, style));
+    }
+    if (group.length > maxItemsPerSection) {
+      lines.push(`• _…and ${group.length - maxItemsPerSection} more_`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Format a Slack Incoming Webhook payload using Block Kit.
+ *
+ * @param {ReturnType<typeof diffSnapshots>} diffResult
+ * @param {{ maxItemsPerSection?: number }} [options]
+ */
+export function formatSlackBlocks(diffResult, options = {}) {
+  const maxItemsPerSection = options.maxItemsPerSection ?? 8;
+  const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
+
+  const fallbackText = diffResult.isBaseline
+    ? `Shopify Monitor (${storeDomain}): Baseline saved (${currentProductCount} products).`
+    : `Shopify Monitor (${storeDomain}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
+
+  const blocks = [
+    {
+      type: 'header',
+      text: {
+        type: 'plain_text',
+        text: `Shopify Monitor: ${storeDomain}`,
+        emoji: true,
+      },
+    },
+  ];
+
+  if (diffResult.isBaseline) {
+    blocks.push({
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: `Saved initial baseline with *${currentProductCount}* products. Alerts will begin on the next scheduled run.`,
+      },
+    });
+  } else {
+    blocks.push({
+      type: 'section',
+      fields: [
+        { type: 'mrkdwn', text: `*Catalog Size*\n${previousProductCount} → ${currentProductCount}` },
+        { type: 'mrkdwn', text: `*Price Changes*\n🔻 ${summary.priceDrops} drops · 🔺 ${summary.priceIncreases} increases` },
+        { type: 'mrkdwn', text: `*Inventory*\n✅ ${summary.restocks} restocks · 🚫 ${summary.outOfStock} OOS` },
+        { type: 'mrkdwn', text: `*Catalog Diff*\n🆕 ${summary.newProducts} new · 🗑️ ${summary.removedProducts} removed` },
+      ],
+    });
+
+    if (summary.removalsSuppressed) {
+      blocks.push({
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `⚠️ *Removal alerts suppressed* (${summary.removedProductsSuppressed} products omitted from alert; guard: \`${summary.suppressionReasons.join(', ')}\`). Previous baseline was preserved.`,
+        },
+      });
+    }
+
+    const sections = [
+      ['price_drop', 'Price Drops'],
+      ['restock', 'Restocks'],
+      ['out_of_stock', 'Out of Stock'],
+      ['price_increase', 'Price Increases'],
+      ['new_product', 'New Products'],
+      ['removed_product', 'Removed Products'],
+    ];
+
+    for (const [type, heading] of sections) {
+      const group = events.filter((e) => e.type === type);
+      if (group.length === 0) continue;
+
+      const lines = group.slice(0, maxItemsPerSection).map((e) => formatEventLine(e, 'slack'));
+      if (group.length > maxItemsPerSection) {
+        lines.push(`• _…and ${group.length - maxItemsPerSection} more_`);
+      }
+
+      blocks.push({ type: 'divider' });
+      blocks.push({
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `*${heading} (${group.length})*\n${lines.join('\n')}`.slice(0, 2950),
+        },
+      });
+    }
+  }
+
+  blocks.push({
+    type: 'context',
+    elements: [
+      {
+        type: 'mrkdwn',
+        text: `Powered by <https://apify.com/danhper/shopify-store-intelligence|danhper/shopify-store-intelligence> (\`catalog_only\` · $0.80 / 1k products)`,
+      },
+    ],
+  });
+
+  return {
+    text: fallbackText,
+    blocks,
+  };
+}
+
+/**
+ * Format a Discord Incoming Webhook payload with an embed.
+ *
+ * @param {ReturnType<typeof diffSnapshots>} diffResult
+ * @param {{ maxItemsPerSection?: number }} [options]
+ */
+export function formatDiscordPayload(diffResult, options = {}) {
+  const markdown = formatMarkdownSummary(diffResult, {
+    maxItemsPerSection: options.maxItemsPerSection ?? 8,
+    style: 'markdown',
+  });
+
+  const color = diffResult.summary.removalsSuppressed
+    ? 0xf59e0b // amber warning
+    : diffResult.summary.priceDrops > 0 || diffResult.summary.restocks > 0
+      ? 0x10b981 // emerald
+      : 0x3b82f6; // blue
+
+  return {
+    embeds: [
+      {
+        title: `Shopify Price & Stock Monitor — ${diffResult.storeDomain}`,
+        description: markdown.slice(0, 4000),
+        color,
+        footer: {
+          text: 'Powered by apify.com/danhper/shopify-store-intelligence ($0.80 / 1k products)',
+        },
+        timestamp: diffResult.currentCapturedAt ?? new Date().toISOString(),
+      },
+    ],
+  };
+}
