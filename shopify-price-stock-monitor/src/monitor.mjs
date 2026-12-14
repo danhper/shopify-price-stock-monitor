@@ -124,15 +124,19 @@ async function fetchAllDatasetItems(token, datasetId) {
 
 async function fetchRunOutputSummary(token, keyValueStoreId) {
   if (!keyValueStoreId) return null;
-  try {
-    return await apifyFetchJson(
-      `${APIFY_API_BASE}/key-value-stores/${keyValueStoreId}/records/OUTPUT`,
-      token,
-      { method: 'GET' },
-    );
-  } catch {
-    return null;
+  for (const key of ['SUMMARY', 'OUTPUT']) {
+    try {
+      const data = await apifyFetchJson(
+        `${APIFY_API_BASE}/key-value-stores/${keyValueStoreId}/records/${key}`,
+        token,
+        { method: 'GET' },
+      );
+      if (data) return data;
+    } catch {
+      // try fallback key
+    }
   }
+  return null;
 }
 
 async function loadSnapshot(filePath) {
@@ -204,6 +208,17 @@ export async function runMonitor(config) {
     includeFullDescription: false,
     ...(config.collectionHandle ? { collectionHandle: config.collectionHandle } : {}),
   };
+
+  if (config.dryRun) {
+    return {
+      actorId: ACTOR_ID,
+      dryRun: true,
+      note: 'Dry run enabled — no Apify run was started and no credits were billed.',
+      actorInput,
+      estimatedMaxCostUsd:
+        Math.round(config.storeUrls.length * config.maxProductsPerStore * 0.0008 * 10_000) / 10_000,
+    };
+  }
 
   const run = await startAndWaitForRun(config.apifyToken, actorInput, 120);
   const [items, runSummary] = await Promise.all([
@@ -287,7 +302,30 @@ export async function runMonitor(config) {
         snapshotAction = currentSnapshot.incomplete ? 'saved_incomplete_baseline' : 'saved_initial_baseline';
       }
     } else if (shouldPreserveBaseline(diff)) {
-      snapshotAction = 'preserved_previous_baseline';
+      if (products.length > 0 && diff.summary.totalEvents > 0) {
+        // Merge freshly observed products into the existing baseline so already-reported
+        // price/stock changes don't re-alert on subsequent capped/partial runs, while
+        // preserving un-fetched products so no false removals occur.
+        const mergedByKey = new Map(
+          (previousSnapshot.products ?? []).map((p) => [String(p.productId ?? p.handle), p]),
+        );
+        for (const p of products) {
+          mergedByKey.set(String(p.productId ?? p.handle), p);
+        }
+        const mergedProducts = [...mergedByKey.values()];
+        await saveSnapshot(snapshotPath, {
+          ...previousSnapshot,
+          capturedAt,
+          runId: run.id,
+          incomplete: true,
+          incompleteReasons,
+          productCount: mergedProducts.length,
+          products: mergedProducts,
+        });
+        snapshotAction = 'merged_partial_into_baseline';
+      } else {
+        snapshotAction = 'preserved_previous_baseline';
+      }
     } else {
       await saveSnapshot(snapshotPath, currentSnapshot);
       snapshotAction = 'updated_baseline';
