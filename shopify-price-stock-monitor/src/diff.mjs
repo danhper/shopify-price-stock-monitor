@@ -268,7 +268,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       // Price comparison (only when both prices are valid numbers)
       const oldPrice = toFinitePrice(prevVariant.price);
       const newPrice = toFinitePrice(currVariant.price);
-      if (oldPrice !== null && newPrice !== null) {
+      if (oldPrice !== null && newPrice !== null && prevProduct.currency === currProduct.currency) {
         const delta = roundTwo(newPrice - oldPrice);
         if (Math.abs(delta) >= minPriceDelta) {
           const pctChange = oldPrice > 0 ? roundTwo((delta / oldPrice) * 100) : null;
@@ -373,16 +373,17 @@ export function shouldPreserveBaseline(diffResult) {
 }
 
 function formatEventLine(event, style = 'slack') {
+  const clean = (value) => String(value ?? '').replace(/[\r\n<>|`]/g, ' ').slice(0, 180);
   const link = (label, url) => {
-    if (!url) return label;
+    if (!url || !/^https?:\/\/[^\s<>|()]+$/i.test(url)) return label;
     return style === 'slack' ? `<${url}|${label}>` : `[${label}](${url})`;
   };
   const bold = (text) => (style === 'slack' ? `*${text}*` : `**${text}**`);
 
-  const titleLink = link(event.productTitle, event.url);
+  const titleLink = link(clean(event.productTitle), event.url);
   const variantSuffix =
-    event.variantTitle && event.variantTitle !== 'Default Title' ? ` (${event.variantTitle})` : '';
-  const skuSuffix = event.sku ? ` \`${event.sku}\`` : '';
+    event.variantTitle && event.variantTitle !== 'Default Title' ? ` (${clean(event.variantTitle)})` : '';
+  const skuSuffix = event.sku ? ` \`${clean(event.sku)}\`` : '';
 
   switch (event.type) {
     case 'price_drop': {

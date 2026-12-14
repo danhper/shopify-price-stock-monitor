@@ -1,15 +1,37 @@
-# SignalBeam — Shopify Price & Stock Monitor, n8n Workflows & Zero-Auth MCP Servers
+# Shopify price and stock monitor
 
-Production-ready workflows, zero-dependency monitoring code, and copy-paste MCP client configs built around our live Apify Store Actors ([`apify.com/danhper`](https://apify.com/danhper)) and zero-auth Streamable-HTTP MCP servers on [`signalbeam.dev`](https://signalbeam.dev).
+Track the price and availability of **each size and color** on a public Shopify storefront. The first run saves a baseline. Later runs report price drops, restocks, new products and suspected removals. Optional Slack and Discord webhooks deliver the changes.
 
-## Contents
+[Preview the store checker](https://signalbeam.dev/shopify-checker?utm_source=github&utm_campaign=shopify-monitor) · [Export a SKU spreadsheet](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export) · [Set up daily monitoring](shopify-price-stock-monitor/README.md#daily-checks-with-github-actions)
 
-1. **[`shopify-price-stock-monitor/`](./shopify-price-stock-monitor/)** — Zero-dependency Node.js 22+ Shopify price drop, restock, out-of-stock, and catalog change monitor + daily GitHub Actions workflow (`$0.80 / 1,000 products` ≈ `$12/mo` for 500 daily competitor products). Includes an incomplete/truncated snapshot safety guard (>40% drop suppression) and unit tests (`node --test`).
-2. **[`n8n/`](./n8n/)** — 3 ready-to-import n8n workflow JSON templates:
-   - [`shopify-price-stock-alerts.json`](./n8n/shopify-price-stock-alerts.json) — Daily competitor price & stock alerts (`danhper/shopify-store-intelligence`, `catalog_only`)
-   - [`b2b-domain-enrichment-pipeline.json`](./n8n/b2b-domain-enrichment-pipeline.json) — Webhook → bulk DMARC, SPF, tech-stack & AI-readiness enrichment → Slack/JSON response (`danhper/domain-lead-intelligence`)
-   - [`ats-hiring-signals-alerts.json`](./n8n/ats-hiring-signals-alerts.json) — Daily direct Greenhouse/Lever/Ashby/SmartRecruiters hiring signal & salary alerts (`danhper/ats-remote-jobs-engine`)
-3. **[`mcp/`](./mcp/)** — Copy-paste MCP configs ([`claude_desktop_config.json`](./mcp/claude_desktop_config.json), [`cursor_mcp.json`](./mcp/cursor_mcp.json)) and quick-start guide for Claude, Cursor, Windsurf, and n8n connecting:
-   - **SiteLens AI** ([signalbeam.dev](https://signalbeam.dev) · `https://signalbeam.dev/mcp`)
-   - **Hiring Signals** ([hiring.signalbeam.dev](https://hiring.signalbeam.dev) · `https://hiring.signalbeam.dev/mcp`)
-   - All **3 public Pay-Per-Event Apify Store Actors** under [`https://apify.com/danhper`](https://apify.com/danhper).
+## Try it offline
+
+Use Node.js 22 or newer. No dependencies, tokens, network access or spending for these two commands.
+
+```sh
+git clone https://github.com/danhper/shopify-price-stock-monitor.git
+cd shopify-price-stock-monitor/shopify-price-stock-monitor
+node src/monitor.mjs --demo
+node src/monitor.mjs --stores example.com --max-products 100 --dry-run
+```
+
+The demo compares two fictional snapshots and reports two changes on the same SKU.
+
+| SKU | Variant | Yesterday | Today | Change |
+| --- | --- | --- | --- | --- |
+| LIN-OLV-M | Olive / M | $80, sold out | $64, available | 20% price drop and restock |
+
+**Live checks cost $0.80 per 1,000 products on Apify.** One 100-product store costs up to $0.08 per run or $2.40 over 30 daily checks at that rate. Variants are included. The author publishes the paid Actor. There is no separate fee for this monitor.
+
+## Choose your workflow
+
+- **One spreadsheet** — Open [the Apify example](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export), set the URL and product cap, then download **CSV by SKU**. A store can omit SKUs or restrict its catalog.
+- **Daily changes** — Use [the CLI or GitHub Actions](shopify-price-stock-monitor/). A failed catalog page, a capped check or an unexpected drop over 40% suppresses removal alerts. Storefront availability does not give exact inventory levels.
+- **n8n and Slack** — Import [the Shopify workflow](n8n/shopify-price-stock-alerts.json), set an HTTP Header Auth credential and choose a channel. The workflow compares only observed products. Use the CLI for removal detection or large catalogs.
+- **Local development** — Run `node --test tests/*.test.mjs` from the inner directory.
+
+Use only public sources you have permission to monitor. Keep tokens, store lists and catalog snapshots private.
+
+### Other tools
+
+The [Hiring Signals](https://hiring.signalbeam.dev/?utm_source=github) and [SiteLens](https://signalbeam.dev/?utm_source=github) endpoints work without sign-up. Try the [MCP setup guide](mcp/README.md), [hiring alerts](n8n/ats-hiring-signals-alerts.json) or [authenticated domain enrichment workflow](n8n/b2b-domain-enrichment-pipeline.json). The n8n examples use paid Apify products. Configure credentials and limits before publishing them.

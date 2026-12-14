@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## ATS Hiring Signals Alerts\n\n**Actor:** `danhper/ats-remote-jobs-engine` (**$2.00 / 1,000 jobs**)\n**Free zero-slug discovery:** https://hiring-signals.daniel-191.workers.dev\n\n### Setup\n1. Set `APIFY_TOKEN` in your n8n environment variables.\n2. Edit `companyBoards` (Greenhouse, Lever, Ashby, SmartRecruiters) in **Run ATS & Remote Jobs Engine**.\n3. Customize `TARGET_KEYWORDS` and `MIN_SALARY_USD` in **Filter Keywords, Salary & Deduplicate**.\n4. Connect your Slack credential in **Post Hiring Signals to Slack**.",
+        "content": "## ATS Hiring Signals Alerts\n\n**Actor:** `danhper/ats-remote-jobs-engine` (**$2.00 / 1,000 jobs**)\n**Free board directory:** https://hiring.signalbeam.dev/?utm_source=n8n\n\n### Setup\n1. Select a Header Auth credential in the HTTP Request node. Set the header name to `Authorization` and value to `Bearer YOUR_APIFY_TOKEN`.\n2. Edit `companyBoards` (Greenhouse, Lever, Ashby, SmartRecruiters) in **Run ATS & Remote Jobs Engine**.\n3. Customize `TARGET_KEYWORDS` and `MIN_SALARY_USD` in **Filter Keywords, Salary & Deduplicate**.\n4. Connect your Slack credential in **Post Hiring Signals to Slack**.",
         "height": 250,
         "width": 440
       },
@@ -11,7 +11,10 @@
       "name": "Setup & Usage Notes",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [220, 80]
+      "position": [
+        220,
+        80
+      ]
     },
     {
       "parameters": {
@@ -28,37 +31,37 @@
       "name": "Daily Schedule Trigger",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [260, 400]
+      "position": [
+        260,
+        400
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "https://api.apify.com/v2/acts/danhper~ats-remote-jobs-engine/run-sync-get-dataset-items?timeout=120",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.APIFY_TOKEN }}"
-            },
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "{\n  \"companyBoards\": [\n    \"ashby:linear\",\n    \"greenhouse:stripe\",\n    \"greenhouse:anthropic\",\n    \"greenhouse:cloudflare\"\n  ],\n  \"remoteBoards\": [],\n  \"postedWithinDays\": 2,\n  \"maxJobs\": 100,\n  \"includeFullDescription\": false\n}",
         "options": {
           "timeout": 150000
-        }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "id": "http-ats-apify",
       "name": "Run ATS & Remote Jobs Engine",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [520, 400]
+      "position": [
+        520,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify bearer token"
+        }
+      }
     },
     {
       "parameters": {
@@ -68,7 +71,10 @@
       "name": "Filter Keywords, Salary & Deduplicate",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [780, 400]
+      "position": [
+        780,
+        400
+      ]
     },
     {
       "parameters": {
@@ -97,7 +103,10 @@
       "name": "Has Matching Jobs?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [1040, 400]
+      "position": [
+        1040,
+        400
+      ]
     },
     {
       "parameters": {
@@ -116,7 +125,10 @@
       "name": "Post Hiring Signals to Slack",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
-      "position": [1300, 380],
+      "position": [
+        1300,
+        380
+      ],
       "credentials": {
         "slackApi": {
           "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",

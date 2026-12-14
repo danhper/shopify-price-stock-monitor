@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## B2B Domain Enrichment Pipeline\n\n**Actor:** `danhper/domain-lead-intelligence` (**$3.00 / 1,000 domains**)\n\n### Webhook Input Example\n```json\n{\n  \"domains\": [\"stripe.com\", \"linear.app\"],\n  \"targetTech\": [\"HubSpot\", \"Salesforce\", \"Shopify\", \"Stripe\"]\n}\n```\n### Setup\n1. Set `APIFY_TOKEN` in your n8n environment variables.\n2. Connect Slack in **Notify Sales Channel in Slack** (or remove it to use as a pure Webhook API).\n3. Trigger via `POST /webhook/b2b-domain-enrichment`.",
+        "content": "## B2B Domain Enrichment Pipeline\n\n**Actor:** `danhper/domain-lead-intelligence` (**$3.00 / 1,000 domains**)\n\n### Webhook Input Example\n```json\n{\n  \"domains\": [\"stripe.com\", \"linear.app\"],\n  \"targetTech\": [\"HubSpot\", \"Salesforce\", \"Shopify\", \"Stripe\"]\n}\n```\n### Setup\n1. Select a Header Auth credential in the HTTP Request node. Set the header name to `Authorization` and value to `Bearer YOUR_APIFY_TOKEN`.\n2. Connect Slack in **Notify Sales Channel in Slack** (or remove it to use as a pure Webhook API).\n3. Set a separate incoming Header Auth credential on the webhook and send 1 to 25 domains per request.",
         "height": 260,
         "width": 440
       },
@@ -11,51 +11,60 @@
       "name": "Setup & Usage Notes",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [220, 80]
+      "position": [
+        220,
+        80
+      ]
     },
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "b2b-domain-enrichment",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {},
+        "authentication": "headerAuth"
       },
       "id": "webhook-domain-inbound",
       "name": "Inbound Domains Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [260, 420],
-      "webhookId": "b2b-domain-enrichment-danhper"
+      "position": [
+        260,
+        420
+      ],
+      "webhookId": "b2b-domain-enrichment-danhper",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Incoming webhook secret (separate from Apify)"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
         "url": "https://api.apify.com/v2/acts/danhper~domain-lead-intelligence/run-sync-get-dataset-items?timeout=120",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.APIFY_TOKEN }}"
-            },
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ domains: Array.isArray($json.body?.domains) ? $json.body.domains : ($json.body?.domain ? [$json.body.domain] : ['stripe.com']), maxPagesPerDomain: $json.body?.maxPagesPerDomain ?? 3, includeDnsAudit: true, includeAiReadiness: true }) }}",
+        "jsonBody": "={{ JSON.stringify({ domains: (Array.isArray($json.body?.domains) ? $json.body.domains : [$json.body?.domain]).filter(v => typeof v === 'string' && v.trim()).slice(0,25), maxPagesPerDomain: 1, includeDnsAudit: true, includeAiReadiness: true }) }}",
         "options": {
           "timeout": 150000
-        }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "id": "http-domain-apify",
       "name": "Run Domain Lead Intelligence",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [540, 420]
+      "position": [
+        540,
+        420
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify bearer token"
+        }
+      }
     },
     {
       "parameters": {
@@ -65,7 +74,10 @@
       "name": "Filter DMARC & Tech Signals",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [800, 420]
+      "position": [
+        800,
+        420
+      ]
     },
     {
       "parameters": {
@@ -94,7 +106,10 @@
       "name": "Qualified Signal?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [1060, 420]
+      "position": [
+        1060,
+        420
+      ]
     },
     {
       "parameters": {
@@ -113,7 +128,10 @@
       "name": "Notify Sales Channel in Slack",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
-      "position": [1320, 340],
+      "position": [
+        1320,
+        340
+      ],
       "credentials": {
         "slackApi": {
           "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",
@@ -133,7 +151,10 @@
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [1580, 420]
+      "position": [
+        1580,
+        420
+      ]
     }
   ],
   "connections": {

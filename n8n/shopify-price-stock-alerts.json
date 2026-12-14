@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Shopify Price & Stock Alerts\n\n**Actor:** `danhper/shopify-store-intelligence` (`catalog_only`, **$0.80 / 1,000 products**)\n**Estimated cost:** 500 products/day ≈ **$12/month**\n\n### Setup\n1. Set `APIFY_TOKEN` in your n8n environment variables.\n2. Edit `storeUrls` and `maxProductsPerStore` in the **Run Shopify Catalog Export** node.\n3. Connect your Slack credential and pick a channel in **Post Alerts to Slack**.\n4. First run stores the baseline snapshot in workflow static data; subsequent runs alert on price drops, restocks, out-of-stock transitions, and new/removed products (with a >40% drop safety guard against partial scrapes).",
+        "content": "## Shopify Price & Stock Alerts\n\n**Actor:** `danhper/shopify-store-intelligence` (`catalog_only`, **$0.80 / 1,000 products**)\n**Estimated cost:** 100 products/day ≈ **$2.40 per 30 days**\n\n### Setup\n1. Select a Header Auth credential in the HTTP Request node. Set the header name to `Authorization` and value to `Bearer YOUR_APIFY_TOKEN`.\n2. Edit `storeUrls` and `maxProductsPerStore` in the **Run Shopify Catalog Export** node.\n3. Connect your Slack credential and pick a channel in **Post Alerts to Slack**.\n4. The first scheduled run saves a small baseline. Later runs compare observed SKUs and new products. Missing rows never trigger removal alerts. Use the CLI for large catalogs or removals.",
         "height": 260,
         "width": 440
       },
@@ -11,7 +11,10 @@
       "name": "Setup & Cost Notes",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [220, 80]
+      "position": [
+        220,
+        80
+      ]
     },
     {
       "parameters": {
@@ -28,47 +31,50 @@
       "name": "Daily Schedule Trigger",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [260, 400]
+      "position": [
+        260,
+        400
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "https://api.apify.com/v2/acts/danhper~shopify-store-intelligence/run-sync-get-dataset-items?timeout=120",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.APIFY_TOKEN }}"
-            },
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\n  \"storeUrls\": [\n    \"https://www.allbirds.com\"\n  ],\n  \"mode\": \"catalog_only\",\n  \"maxProductsPerStore\": 500,\n  \"inStockOnly\": false,\n  \"includeFullDescription\": false\n}",
+        "jsonBody": "{\n  \"storeUrls\": [\n    \"https://www.allbirds.com\"\n  ],\n  \"mode\": \"catalog_only\",\n  \"maxProductsPerStore\": 100,\n  \"inStockOnly\": false,\n  \"includeFullDescription\": false\n}",
         "options": {
           "timeout": 150000
-        }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "id": "http-shopify-apify",
       "name": "Run Shopify Catalog Export",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [520, 400]
+      "position": [
+        520,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify bearer token"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "// Compare latest catalog_only products against stored baseline with >40% drop safety guard.\nconst MAX_PRODUCTS_CAP = 500;\nconst MAX_REMOVAL_DROP_RATIO = 0.4;\nconst MIN_PRICE_DELTA = 0.01;\n\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.shopifyBaselines) staticData.shopifyBaselines = {};\n\nconst products = $input.all().map((i) => i.json).filter((p) => p && (!p.recordType || p.recordType === 'product'));\nconst byStore = new Map();\nfor (const p of products) {\n  const domain = String(p.storeDomain || 'unknown-store').toLowerCase();\n  if (!byStore.has(domain)) byStore.set(domain, []);\n  byStore.get(domain).push(p);\n}\n\nconst outputs = [];\n\nfor (const [storeDomain, currentProducts] of byStore.entries()) {\n  const previous = staticData.shopifyBaselines[storeDomain] || null;\n  const hitCap = currentProducts.length >= MAX_PRODUCTS_CAP;\n\n  const compactCurrent = currentProducts.map((p) => ({\n    productId: p.productId,\n    handle: p.handle,\n    title: p.title,\n    url: p.url,\n    currency: p.currency || 'USD',\n    priceMin: p.priceMin,\n    inStock: p.inStock,\n    variants: (p.variants || []).map((v) => ({\n      id: v.id,\n      title: v.title,\n      sku: v.sku,\n      price: typeof v.price === 'number' ? v.price : Number(v.price),\n      available: v.available,\n    })),\n  }));\n\n  if (!previous) {\n    staticData.shopifyBaselines[storeDomain] = {\n      capturedAt: new Date().toISOString(),\n      products: compactCurrent,\n    };\n    outputs.push({\n      json: {\n        storeDomain,\n        isBaseline: true,\n        hasAlerts: false,\n        productCount: compactCurrent.length,\n        slackText: `Shopify Monitor (${storeDomain}): Baseline saved with ${compactCurrent.length} products.`,\n      },\n    });\n    continue;\n  }\n\n  const prevProducts = previous.products || [];\n  const dropRatio = prevProducts.length > 0 ? (prevProducts.length - compactCurrent.length) / prevProducts.length : 0;\n  const removalsSuppressed = hitCap || dropRatio > MAX_REMOVAL_DROP_RATIO;\n\n  const prevMap = new Map(prevProducts.map((p) => [String(p.productId ?? p.handle), p]));\n  const currMap = new Map(compactCurrent.map((p) => [String(p.productId ?? p.handle), p]));\n\n  const alerts = [];\n  let suppressedRemovals = 0;\n\n  for (const [key, curr] of currMap.entries()) {\n    const prev = prevMap.get(key);\n    if (!prev) {\n      alerts.push(`🆕 <${curr.url}|${curr.title}> — New product (${curr.currency} ${curr.priceMin ?? 'N/A'})`);\n      continue;\n    }\n    const prevVariants = new Map((prev.variants || []).map((v) => [String(v.id ?? v.sku ?? v.title), v]));\n    for (const cv of curr.variants || []) {\n      const pv = prevVariants.get(String(cv.id ?? cv.sku ?? cv.title));\n      if (!pv) continue;\n      const label = cv.title && cv.title !== 'Default Title' ? `${curr.title} (${cv.title})` : curr.title;\n      const sku = cv.sku ? ` \\`${cv.sku}\\`` : '';\n      if (Number.isFinite(pv.price) && Number.isFinite(cv.price)) {\n        const delta = Math.round((cv.price - pv.price) * 100) / 100;\n        if (Math.abs(delta) >= MIN_PRICE_DELTA) {\n          const pct = pv.price > 0 ? Math.round((delta / pv.price) * 1000) / 10 : 0;\n          const icon = delta < 0 ? '🔻' : '🔺';\n          alerts.push(`${icon} <${curr.url}|${label}>${sku}: ${curr.currency} ${pv.price.toFixed(2)} → *${curr.currency} ${cv.price.toFixed(2)}* (${pct > 0 ? '+' : ''}${pct}%)`);\n        }\n      }\n      if (pv.available === false && cv.available === true) {\n        alerts.push(`✅ <${curr.url}|${label}>${sku}: Back in stock`);\n      } else if (pv.available === true && cv.available === false) {\n        alerts.push(`🚫 <${curr.url}|${label}>${sku}: Out of stock`);\n      }\n    }\n  }\n\n  for (const [key, prev] of prevMap.entries()) {\n    if (currMap.has(key)) continue;\n    if (removalsSuppressed) {\n      suppressedRemovals += 1;\n    } else {\n      alerts.push(`🗑️ <${prev.url}|${prev.title}> — Removed from catalog`);\n    }\n  }\n\n  // Only advance baseline when scrape is complete and not unexpectedly truncated\n  if (!removalsSuppressed) {\n    staticData.shopifyBaselines[storeDomain] = {\n      capturedAt: new Date().toISOString(),\n      products: compactCurrent,\n    };\n  }\n\n  const lines = [\n    `*Shopify Price & Stock Monitor — ${storeDomain}*`,\n    `Products: ${prevProducts.length} → ${compactCurrent.length} · Alerts: ${alerts.length}`,\n  ];\n  if (removalsSuppressed) {\n    lines.push(`⚠️ Removal alerts suppressed (${suppressedRemovals} missing items hidden; previous baseline preserved).`);\n  }\n  if (alerts.length > 0) {\n    lines.push('', ...alerts.slice(0, 25));\n    if (alerts.length > 25) lines.push(`_…and ${alerts.length - 25} more changes_`);\n  }\n  lines.push('', '_Powered by https://apify.com/danhper/shopify-store-intelligence ($0.80 / 1k products)_');\n\n  outputs.push({\n    json: {\n      storeDomain,\n      isBaseline: false,\n      hasAlerts: alerts.length > 0 || removalsSuppressed,\n      alertCount: alerts.length,\n      removalsSuppressed,\n      suppressedRemovals,\n      slackText: lines.join('\\n'),\n    },\n  });\n}\n\nreturn outputs;"
+        "jsCode": "// The sync dataset endpoint cannot confirm every page was fetched. Compare positive observations only.\nconst MIN_PRICE_DELTA = 0.01;\n\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.shopifyBaselines) staticData.shopifyBaselines = {};\n\nconst products = $input.all().map((i) => i.json).filter((p) => p && (!p.recordType || p.recordType === 'product'));\nconst byStore = new Map();\nfor (const p of products) {\n  const domain = String(p.storeDomain || 'unknown-store').toLowerCase();\n  if (!byStore.has(domain)) byStore.set(domain, []);\n  byStore.get(domain).push(p);\n}\n\nconst outputs = [];\n\nfor (const [storeDomain, currentProducts] of byStore.entries()) {\n  const previous = staticData.shopifyBaselines[storeDomain] || null;\n\n\n  const compactCurrent = currentProducts.map((p) => ({\n    productId: p.productId,\n    handle: p.handle,\n    title: String(p.title).replace(/[<>|]/g,' '),\n    url: p.url,\n    currency: p.currency || '',\n    priceMin: p.priceMin,\n    inStock: p.inStock,\n    variants: (p.variants || []).map((v) => ({\n      id: v.id,\n      title: String(v.title).replace(/[<>|]/g,' '),\n      sku: String(v.sku ?? '').replace(/[<>|]/g,' '),\n      price: v.price == null ? null : Number(v.price),\n      available: v.available,\n    })),\n  }));\n\n  if (!previous) {\n    staticData.shopifyBaselines[storeDomain] = {\n      capturedAt: new Date().toISOString(),\n      products: compactCurrent,\n    };\n    outputs.push({\n      json: {\n        storeDomain,\n        isBaseline: true,\n        hasAlerts: false,\n        productCount: compactCurrent.length,\n        slackText: `Shopify Monitor (${storeDomain}): Baseline saved with ${compactCurrent.length} products.`,\n      },\n    });\n    continue;\n  }\n\n  const prevProducts = previous.products || [];\n  const prevMap = new Map(prevProducts.map((p) => [String(p.productId ?? p.handle), p]));\n  const currMap = new Map(compactCurrent.map((p) => [String(p.productId ?? p.handle), p]));\n\n  const alerts = [];\n  let suppressedRemovals = 0;\n\n  for (const [key, curr] of currMap.entries()) {\n    const prev = prevMap.get(key);\n    if (!prev) {\n      alerts.push(`🆕 <${curr.url}|${curr.title}> — New product (${curr.currency} ${curr.priceMin ?? 'N/A'})`);\n      continue;\n    }\n    const prevVariants = new Map((prev.variants || []).map((v) => [String(v.id ?? v.sku ?? v.title), v]));\n    for (const cv of curr.variants || []) {\n      const pv = prevVariants.get(String(cv.id ?? cv.sku ?? cv.title));\n      if (!pv) continue;\n      const label = cv.title && cv.title !== 'Default Title' ? `${curr.title} (${cv.title})` : curr.title;\n      const sku = cv.sku ? ` \\`${cv.sku}\\`` : '';\n      if (prev.currency === curr.currency && Number.isFinite(pv.price) && Number.isFinite(cv.price)) {\n        const delta = Math.round((cv.price - pv.price) * 100) / 100;\n        if (Math.abs(delta) >= MIN_PRICE_DELTA) {\n          const pct = pv.price > 0 ? Math.round((delta / pv.price) * 1000) / 10 : 0;\n          const icon = delta < 0 ? '🔻' : '🔺';\n          alerts.push(`${icon} <${curr.url}|${label}>${sku}: ${curr.currency} ${pv.price.toFixed(2)} → *${curr.currency} ${cv.price.toFixed(2)}* (${pct > 0 ? '+' : ''}${pct}%)`);\n        }\n      }\n      if (pv.available === false && cv.available === true) {\n        alerts.push(`✅ <${curr.url}|${label}>${sku}: Back in stock`);\n      } else if (pv.available === true && cv.available === false) {\n        alerts.push(`🚫 <${curr.url}|${label}>${sku}: Out of stock`);\n      }\n    }\n  }\n\n  for (const key of prevMap.keys()) if (!currMap.has(key)) suppressedRemovals++;\n  const removalsSuppressed = suppressedRemovals > 0;\n  // Limit state and prefer the most recently observed versions.\n  const merged = new Map([...prevMap, ...currMap]);\n  for (const [key, value] of currMap) { merged.delete(key); merged.set(key,value); }\n  staticData.shopifyBaselines[storeDomain] = {\n    capturedAt: new Date().toISOString(),\n    products: Array.from(merged.values()).slice(-500),\n  };\n\n  const lines = [\n    `*Shopify Price & Stock Monitor — ${storeDomain}*`,\n    `Products: ${prevProducts.length} → ${compactCurrent.length} · Alerts: ${alerts.length}`,\n  ];\n  if (removalsSuppressed) {\n    lines.push(`⚠️ Removal alerts suppressed (${suppressedRemovals} missing items hidden; previous baseline preserved).`);\n  }\n  if (alerts.length > 0) {\n    lines.push('', ...alerts.slice(0, 25));\n    if (alerts.length > 25) lines.push(`_…and ${alerts.length - 25} more changes_`);\n  }\n  lines.push('', '_Powered by https://apify.com/danhper/shopify-store-intelligence ($0.80 / 1k products)_');\n\n  outputs.push({\n    json: {\n      storeDomain,\n      isBaseline: false,\n      hasAlerts: alerts.length > 0,\n      alertCount: alerts.length,\n      removalsSuppressed,\n      suppressedRemovals,\n      slackText: lines.join('\\n'),\n    },\n  });\n}\n\nreturn outputs;"
       },
       "id": "code-shopify-diff",
       "name": "Diff Price & Stock Changes",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [780, 400]
+      "position": [
+        780,
+        400
+      ]
     },
     {
       "parameters": {
@@ -97,7 +103,10 @@
       "name": "Has Alerts?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [1040, 400]
+      "position": [
+        1040,
+        400
+      ]
     },
     {
       "parameters": {
@@ -116,7 +125,10 @@
       "name": "Post Alerts to Slack",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
-      "position": [1300, 380],
+      "position": [
+        1300,
+        380
+      ],
       "credentials": {
         "slackApi": {
           "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",

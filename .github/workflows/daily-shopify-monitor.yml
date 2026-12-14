@@ -5,18 +5,14 @@ on:
     - cron: '0 9 * * *'
   workflow_dispatch:
     inputs:
-      store_urls:
-        description: 'Comma-separated Shopify store URLs (overrides SHOPIFY_STORE_URLS repo variable)'
-        required: false
-        type: string
-      max_products_per_store:
-        description: 'Max products per store (catalog_only mode = $0.80 / 1,000 products)'
-        required: false
-        default: '500'
-        type: string
+      live:
+        description: 'Run a billable catalog check in a private copy. Leave unchecked for offline demo.'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: shopify-price-stock-monitor
@@ -24,43 +20,50 @@ concurrency:
 
 jobs:
   monitor:
+    if: github.event_name == 'workflow_dispatch' || (github.event.repository.private && vars.ENABLE_DAILY_MONITOR == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     defaults:
       run:
+        shell: bash
         working-directory: shopify-price-stock-monitor
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Run unit tests
-        run: node --test tests/diff.test.mjs
-
-      - name: Run Shopify Price & Stock Monitor
-        if: ${{ secrets.APIFY_TOKEN != '' }}
+      - name: Test the monitor and preview a fixture
+        run: |
+          node --test tests/*.test.mjs
+          node src/monitor.mjs --demo
+      - name: Check live configuration and show the spending limit
+        if: github.event_name == 'schedule' || inputs.live
+        env:
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+          STORE_URLS: ${{ vars.SHOPIFY_STORE_URLS }}
+          MAX_PRODUCTS_PER_STORE: ${{ vars.MAX_PRODUCTS_PER_STORE || '100' }}
+        run: |
+          test "$PRIVATE_REPO" = true || { echo 'Use a private repository for real snapshots.'; exit 1; }
+          node src/monitor.mjs --dry-run
+      - uses: actions/cache/restore@v4
+        if: github.event_name == 'schedule' || inputs.live
+        with:
+          path: shopify-price-stock-monitor/snapshots
+          key: shopify-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: shopify-catalog-
+      - name: Run live monitor
+        if: github.event_name == 'schedule' || inputs.live
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          STORE_URLS: ${{ inputs.store_urls || vars.SHOPIFY_STORE_URLS || 'https://www.allbirds.com' }}
-          MAX_PRODUCTS_PER_STORE: ${{ inputs.max_products_per_store || vars.MAX_PRODUCTS_PER_STORE || '500' }}
-          SNAPSHOT_DIR: snapshots
-        run: |
-          node src/monitor.mjs | tee monitor-report.json
-
-      - name: Persist updated snapshots
-        if: ${{ secrets.APIFY_TOKEN != '' }}
-        run: |
-          if [ -n "$(git status --porcelain snapshots/)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add snapshots/
-            git commit -m "chore(snapshots): update daily Shopify catalog baseline [skip ci]"
-            git push
-          else
-            echo "No snapshot changes to commit."
-          fi
+          STORE_URLS: ${{ vars.SHOPIFY_STORE_URLS }}
+          MAX_PRODUCTS_PER_STORE: ${{ vars.MAX_PRODUCTS_PER_STORE || '100' }}
+        run: node src/monitor.mjs
+      - uses: actions/cache/save@v4
+        if: success() && (github.event_name == 'schedule' || inputs.live)
+        with:
+          path: shopify-price-stock-monitor/snapshots
+          key: shopify-catalog-${{ github.run_id }}-${{ github.run_attempt }}

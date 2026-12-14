@@ -1,0 +1,5 @@
+snapshots/*
+!snapshots/.gitkeep
+.env
+.env.*
+monitor-report.json

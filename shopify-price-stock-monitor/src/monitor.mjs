@@ -10,6 +10,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -61,6 +62,8 @@ export function toSnapshotFilePath(snapshotDir, storeDomain) {
 
 async function apifyFetchJson(url, token, options = {}) {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(135_000),
+    redirect: 'error',
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -77,9 +80,9 @@ async function apifyFetchJson(url, token, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function startAndWaitForRun(token, actorInput, waitSeconds = 120) {
+async function startAndWaitForRun(token, actorInput, maxCharge, waitSeconds = 120) {
   const runResponse = await apifyFetchJson(
-    `${APIFY_API_BASE}/acts/${ACTOR_ID}/runs?waitForFinish=${waitSeconds}`,
+    `${APIFY_API_BASE}/acts/${ACTOR_ID}/runs?waitForFinish=${waitSeconds}&maxTotalChargeUsd=${maxCharge}`,
     token,
     {
       method: 'POST',
@@ -151,22 +154,25 @@ async function loadSnapshot(filePath) {
 
 async function saveSnapshot(filePath, snapshot) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf-8');
+  const temp = filePath + '.' + randomUUID() + '.tmp';
+  await fs.writeFile(temp, JSON.stringify(snapshot) + '\n', { mode: 0o600, flag: 'wx' });
+  await fs.rename(temp, filePath);
 }
 
 async function postWebhook(url, payload, label) {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(15_000),
+    redirect: 'error',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`${label} webhook failed (${response.status}): ${body.slice(0, 300)}`);
+    throw new Error(`${label} webhook failed (${response.status})`);
   }
 }
 
-function buildConfig(argv, env) {
+export function buildConfig(argv, env) {
   const cli = parseArgs(argv);
   const rawStores = cli.stores ?? env.STORE_URLS ?? '';
   const storeUrls = rawStores
@@ -174,10 +180,10 @@ function buildConfig(argv, env) {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const maxProductsPerStore = Math.min(
-    10_000,
-    Math.max(1, Number.parseInt(cli['max-products'] ?? env.MAX_PRODUCTS_PER_STORE ?? '500', 10) || 500),
-  );
+  const maxProductsPerStore = Number(cli['max-products'] ?? env.MAX_PRODUCTS_PER_STORE ?? '100');
+  if (!Number.isInteger(maxProductsPerStore) || maxProductsPerStore < 1 || maxProductsPerStore > 10000) {
+    throw new Error('Set --max-products to an integer from 1 to 10000.');
+  }
 
   return {
     apifyToken: env.APIFY_TOKEN ?? '',
@@ -193,9 +199,6 @@ function buildConfig(argv, env) {
 }
 
 export async function runMonitor(config) {
-  if (!config.apifyToken) {
-    throw new Error('Missing APIFY_TOKEN environment variable. Get one at https://console.apify.com/settings/integrations');
-  }
   if (!config.storeUrls || config.storeUrls.length === 0) {
     throw new Error('No Shopify stores specified. Pass --stores https://www.allbirds.com or set STORE_URLS.');
   }
@@ -209,18 +212,21 @@ export async function runMonitor(config) {
     ...(config.collectionHandle ? { collectionHandle: config.collectionHandle } : {}),
   };
 
+  const maxCharge = config.storeUrls.length * config.maxProductsPerStore * 8 / 10000;
   if (config.dryRun) {
     return {
       actorId: ACTOR_ID,
       dryRun: true,
       note: 'Dry run enabled — no Apify run was started and no credits were billed.',
       actorInput,
-      estimatedMaxCostUsd:
-        Math.round(config.storeUrls.length * config.maxProductsPerStore * 0.0008 * 10_000) / 10_000,
+      estimatedMaxCostUsd: maxCharge,
     };
   }
 
-  const run = await startAndWaitForRun(config.apifyToken, actorInput, 120);
+  if (!config.apifyToken) {
+    throw new Error('Missing APIFY_TOKEN. Use --dry-run for a free cost preview or get a token at https://console.apify.com/settings/integrations');
+  }
+  const run = await startAndWaitForRun(config.apifyToken, actorInput, maxCharge);
   const [items, runSummary] = await Promise.all([
     run.defaultDatasetId ? fetchAllDatasetItems(config.apifyToken, run.defaultDatasetId) : Promise.resolve([]),
     fetchRunOutputSummary(config.apifyToken, run.defaultKeyValueStoreId),
@@ -256,6 +262,11 @@ export async function runMonitor(config) {
   }
 
   const runIncompleteReasons = [];
+  if (!runSummary || !Array.isArray(runSummary.failedStores) || !run.defaultDatasetId) {
+    runIncompleteReasons.push('missing_run_summary_or_dataset');
+  } else if (runSummary.storesNotShopify > 0) {
+    runIncompleteReasons.push('unverified_store');
+  }
   if (run.status !== 'SUCCEEDED') {
     runIncompleteReasons.push(`run_status_${String(run.status).toLowerCase()}`);
   }
@@ -289,9 +300,26 @@ export async function runMonitor(config) {
       products,
     };
 
-    const snapshotPath = toSnapshotFilePath(config.snapshotDir, storeDomain);
+    const scope = config.collectionHandle
+      ? path.join(config.snapshotDir, 'collection-' + encodeURIComponent(config.collectionHandle))
+      : config.snapshotDir;
+    const snapshotPath = toSnapshotFilePath(scope, storeDomain);
     const previousSnapshot = await loadSnapshot(snapshotPath);
     const diff = diffSnapshots(previousSnapshot, currentSnapshot);
+
+    // Advance only after delivery. A failed notification must remain retryable.
+    const notifications = [];
+    const unexpectedGap = incompleteReasons.some((reason) => !reason.startsWith('hit_max_products_cap_'));
+    if (diff.summary.totalEvents > 0 || unexpectedGap || diff.summary.removedProductsSuppressed > 0 || config.notifyOnNoChanges) {
+      if (config.slackWebhookUrl) {
+        await postWebhook(config.slackWebhookUrl, formatSlackBlocks(diff), 'Slack');
+        notifications.push('slack');
+      }
+      if (config.discordWebhookUrl) {
+        await postWebhook(config.discordWebhookUrl, { ...formatDiscordPayload(diff), allowed_mentions: { parse: [] } }, 'Discord');
+        notifications.push('discord');
+      }
+    }
 
     let snapshotAction = 'saved';
     if (!previousSnapshot) {
@@ -331,20 +359,6 @@ export async function runMonitor(config) {
       snapshotAction = 'updated_baseline';
     }
 
-    const shouldNotify =
-      !config.dryRun &&
-      (diff.summary.totalEvents > 0 || diff.summary.removalsSuppressed || config.notifyOnNoChanges);
-
-    const notifications = [];
-    if (shouldNotify && config.slackWebhookUrl) {
-      await postWebhook(config.slackWebhookUrl, formatSlackBlocks(diff), 'Slack');
-      notifications.push('slack');
-    }
-    if (shouldNotify && config.discordWebhookUrl) {
-      await postWebhook(config.discordWebhookUrl, formatDiscordPayload(diff), 'Discord');
-      notifications.push('discord');
-    }
-
     storeReports.push({
       storeDomain,
       snapshotPath,
@@ -370,9 +384,17 @@ export async function runMonitor(config) {
 
 async function main() {
   try {
+    if (process.argv.includes('--demo')) {
+      const { demo } = await import('./sample.mjs');
+      console.log(JSON.stringify(demo(), null, 2));
+      return;
+    }
     const config = buildConfig(process.argv.slice(2), process.env);
     const report = await runMonitor(config);
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    if (report.stores?.some((store) => store.incompleteReasons.some((r) => !r.startsWith('hit_max_products_cap_')))) {
+      process.exitCode = 1;
+    }
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

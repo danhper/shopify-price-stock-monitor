@@ -15,67 +15,42 @@ Each daily snapshot calls `danhper/shopify-store-intelligence` with `mode: "cata
 
 > **Transparent billing note:** Every scheduled full snapshot processes the store's products and incurs product events even on days when no prices or stock levels change. Use `COLLECTION_HANDLE` or `MAX_PRODUCTS_PER_STORE` to cap spend predictably.
 
-## Built-In Safety Guard (Zero False-Alarm Removal Alerts)
+## When removals are suppressed
 
 Partial scrapes, temporary store rate limits (`429`/`503`), or hitting `maxProductsPerStore` can make a naive diff engine fire hundreds of bogus "product removed" alerts and corrupt your baseline.
 
 `src/diff.mjs` enforces two strict guards automatically:
 1. **Incomplete-snapshot suppression:** Whenever `currentSnapshot.incomplete === true` (run failed, Apify charge limit hit, store error, or `maxProductsPerStore` cap reached), all `removed_product` alerts are suppressed while still reporting real price/stock changes on products that *were* fetched.
-2. **>40% drop circuit breaker:** Even if no error flag was set, if the current product count drops by **more than 40%** compared to the previous baseline, `removed_product` alerts are suppressed and the previous healthy baseline in `snapshots/<store>.json` is **preserved** rather than overwritten.
+2. **>40% drop circuit breaker:** Even if no error flag was set, if the current product count drops by **more than 40%** compared to the previous baseline, `removed_product` alerts are suppressed and missing products stay in the baseline. Observed prices and availability can still advance.
 
-## Quick Start (Local CLI)
+## Quick start
 
-Requires **Node.js 22+** (zero `npm install` needed).
+Run from the folder containing `src/monitor.mjs`, with Node.js 22 or newer.
 
-```bash
-export APIFY_TOKEN="apify_api_..."
-export STORE_URLS="https://www.allbirds.com,https://colourpop.com"
-export MAX_PRODUCTS_PER_STORE=500
-
-# Optional: send Block Kit / Embed alerts to Slack or Discord
-export SLACK_WEBHOOK_URL="https://hooks.slack.com/services/..."
-# export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
-
-# First run saves snapshots/<store>.json baselines (no noise)
-node src/monitor.mjs
-
-# Subsequent runs diff against snapshots/<store>.json and emit alerts + JSON report
-node src/monitor.mjs
+```sh
+node src/monitor.mjs --demo
+node src/monitor.mjs --stores example.com --max-products 100 --dry-run
 ```
 
-### CLI Options
+The first command uses a local fixture. The second previews your input and spending limit. Neither reads credentials or calls Apify. For a live run, put an [Apify token](https://console.apify.com/settings/integrations) in your environment as `APIFY_TOKEN` and replace the sample domain with one you have permission to monitor.
 
-```bash
-node src/monitor.mjs \
-  --stores "https://www.allbirds.com,https://colourpop.com" \
-  --max-products 500 \
-  --collection "best-sellers" \
-  --snapshot-dir "./snapshots" \
-  --dry-run
+```sh
+node src/monitor.mjs --stores example.com --max-products 100
 ```
 
-## Fork & Run Daily on GitHub Actions ($0 Hosting)
+Use `--stores` or `STORE_URLS` for comma-separated URLs. `--max-products` or `MAX_PRODUCTS_PER_STORE` limits each store separately (default 100). To monitor a collection, use `--collection` or `COLLECTION_HANDLE`. Pass `--snapshot-dir` or `SNAPSHOT_DIR` to choose where to keep snapshots. Store and collection checks keep separate baselines. To send alerts, configure `SLACK_WEBHOOK_URL` or `DISCORD_WEBHOOK_URL`. The monitor returns a nonzero status for failed or unverified runs. Failed notifications can be retried and might be delivered twice if one channel succeeds and another fails.
 
-1. Copy this folder into a repository (or fork it).
-2. In **Settings → Secrets and variables → Actions**:
-   - Add **Secrets**:
-     - `APIFY_TOKEN` — your Apify API token ([console.apify.com/settings/integrations](https://console.apify.com/settings/integrations))
-     - `SLACK_WEBHOOK_URL` — Slack Incoming Webhook URL (optional)
-     - `DISCORD_WEBHOOK_URL` — Discord Webhook URL (optional)
-   - Add **Repository Variables**:
-     - `SHOPIFY_STORE_URLS` — comma-separated list of Shopify URLs (e.g. `https://www.allbirds.com,https://colourpop.com`)
-     - `MAX_PRODUCTS_PER_STORE` — e.g. `500`
-3. Trigger **Actions → Daily Shopify Price & Stock Monitor → Run workflow** once to establish your initial `snapshots/*.json` baseline.
-4. Every day at **09:00 UTC**, the workflow fetches fresh catalog snapshots, posts concise Slack/Discord alerts when prices or stock change, and commits updated baselines back to `snapshots/`.
+## Daily checks with GitHub Actions
 
-## Running Tests
+1. Use the repository as a template to make a **private** copy. Never put API tokens in your code. Leave the workflow's live box unchecked to test an offline sample.
+2. In **Settings → Secrets and variables → Actions**, add `APIFY_TOKEN` as a secret. Optionally add the two notification URLs as secrets.
+3. Add a repository variable `SHOPIFY_STORE_URLS` with the comma-separated store list, plus `MAX_PRODUCTS_PER_STORE`. Start small. Product limits apply to each domain on every run.
+4. Run **Daily Shopify Price & Stock Monitor** manually with the live box checked and confirm the baseline. To opt into daily paid checks at 09:00 UTC, set `ENABLE_DAILY_MONITOR` to `true`. Set it to `false` to stop. GitHub runner and cache allowances depend on your plan.
 
-```bash
-node --test tests/diff.test.mjs
-```
+The workflow stores snapshots in the Actions cache, so only use it with trusted collaborators. Cache eviction starts a new baseline. A dedicated private local directory provides more durable storage.
 
-## Related Apify Listings
+## Related links
 
-- Full Actor: [`danhper/shopify-store-intelligence`](https://apify.com/danhper/shopify-store-intelligence)
-- Pre-configured Catalog Export Task: [`danhper/shopify-products-catalog-export`](https://apify.com/danhper/shopify-products-catalog-export)
-- Free Instant Shopify Checker: [`sitelens-ai.daniel-191.workers.dev/shopify-checker`](https://sitelens-ai.daniel-191.workers.dev/shopify-checker)
+- [Catalog and variant SKU export](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export)
+- [Free Shopify store check](https://signalbeam.dev/shopify-checker?utm_source=github&utm_campaign=monitor-setup)
+- [Store profile, app detection and pricing](https://apify.com/danhper/shopify-store-intelligence)
