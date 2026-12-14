@@ -4,6 +4,8 @@ Track the price and availability of **each size and color** on a public Shopify 
 
 [Preview the store checker](https://signalbeam.dev/shopify-checker?utm_source=github&utm_campaign=shopify-monitor) · [Export a SKU spreadsheet](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export) · [Set up daily monitoring](shopify-price-stock-monitor/README.md#daily-checks-with-github-actions)
 
+**Want to check a storefront first?** [Connect the free SiteLens MCP server](mcp/README.md#connect-sitelens) and ask `audit_domain` for visible Shopify markers, key pages and email DNS. The repository includes client setup examples. SiteLens runs at `https://signalbeam.dev/mcp` and needs no API key.
+
 ## Try it offline
 
 Use Node.js 22 or newer. No dependencies, tokens, network access or spending for these two commands.

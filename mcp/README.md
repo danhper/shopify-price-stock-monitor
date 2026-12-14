@@ -1,77 +1,61 @@
-# MCP Server Configs & Quick-Start Guide
+# SiteLens website checks and Hiring Signals for MCP clients
 
-Connect Claude, Cursor, Windsurf, or n8n AI Agents to our **zero-auth Streamable-HTTP MCP servers** on [`signalbeam.dev`](https://signalbeam.dev) (free instant lookups) and our **Apify Pay-Per-Event Actors** (bulk Shopify catalog exports, domain enrichment, and ATS job scraping).
+## Connect SiteLens
 
-## 1. Free Zero-Auth Remote MCP Servers & Web Tools
+Check one public website for visible technology, email DNS, key pages and discovery files. Add a **Streamable HTTP** server at `https://signalbeam.dev/mcp`. Leave authentication blank. This repository contains client examples for the hosted service.
 
-No API keys or sign-up required — both servers implement Streamable HTTP MCP (`2025-03-26` / `2025-06-18`).
+In [Claude Code](https://code.claude.com/docs/en/mcp), run the following command in the project where you want the tool.
 
-| Service | Live Web Tool | Streamable-HTTP MCP Endpoint | Exposed MCP Tools |
-| --- | --- | --- | --- |
-| **SiteLens AI** | [signalbeam.dev](https://signalbeam.dev) | `https://signalbeam.dev/mcp` | `audit_domain` — Live AI/GEO readiness score (`llms.txt`, `robots.txt` AI crawlers, `sitemap.xml`, JSON-LD), DNS/email deliverability (MX, SPF, DMARC), 88 tech signatures, and public contacts |
-| **Hiring Signals** | [hiring.signalbeam.dev](https://hiring.signalbeam.dev) | `https://hiring.signalbeam.dev/mcp` | `search_hiring_signals` — Find B2B companies hiring for specific tech stacks/departments across hundreds of live ATS boards<br>`search_ats_jobs` — Search live Greenhouse, Ashby, and Lever roles by keyword, remote scope, seniority, and USD salary |
-
-### Additional Free SiteLens Web Checkers
-- Shopify Store & App Checker: [signalbeam.dev/shopify-checker](https://signalbeam.dev/shopify-checker)
-- DMARC & Email Deliverability Checker: [signalbeam.dev/dmarc-checker](https://signalbeam.dev/dmarc-checker)
-- `llms.txt` & AI Crawler Validator: [signalbeam.dev/llms-txt-validator](https://signalbeam.dev/llms-txt-validator)
-- Website Tech Stack Detector: [signalbeam.dev/tech-stack](https://signalbeam.dev/tech-stack)
-
----
-
-## 2. Bulk Data Extraction: Public Pay-Per-Event Apify Actors
-
-When your agent or workflow needs bulk enrichment, full SKU catalog snapshots, or scheduled monitoring, connect the Apify MCP Server pointing to [`apify.com/danhper`](https://apify.com/danhper):
-
-| # | Listing | Type | Pay-Per-Event Pricing | Best For |
-| --- | --- | --- | --- | --- |
-| 1 | [`danhper/shopify-store-intelligence`](https://apify.com/danhper/shopify-store-intelligence) | Actor | `$0.80 / 1k products` (`catalog_only`) · `$5 / 1k stores` (`profile_only`) | Full Shopify product/variant SKU catalogs (price, compare-at discount, stock) and/or store profiles (110 Shopify apps, theme, public contacts, pricing analytics) |
-| 2 | [`danhper/domain-lead-intelligence`](https://apify.com/danhper/domain-lead-intelligence) | Actor | `$3 / 1k domains` | Bulk B2B domain enrichment: MX/SPF/DMARC/MTA-STS audit, 117 tech signatures, AI/GEO readiness, and public contacts |
-| 3 | [`danhper/ats-remote-jobs-engine`](https://apify.com/danhper/ats-remote-jobs-engine) | Actor | `$2 / 1k jobs` | Direct Greenhouse, Lever, Ashby & SmartRecruiters scraping with USD salary normalization and geo-scope tagging |
-| 4 | [Shopify Products & Variant SKU Exporter](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export) | Task | `$0.80 / 1k products` | Pre-configured `catalog_only` exporter for daily price, SKU, compare-at discount, and stock monitoring |
-| 5 | [Shopify 110-App & Theme Detector](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-app-detector) | Task | `$5 / 1k stores` | Pre-configured `profile_only` detector for 110 Shopify apps (Klaviyo, Recharge, Yotpo, Gorgias, Attentive) & themes |
-| 6 | [Bulk DMARC, SPF & MX Auditor](https://apify.com/danhper/domain-lead-intelligence/examples/bulk-dmarc-spf-checker) | Task | `$3 / 1k domains` | Pre-configured bulk MX, SPF, DMARC, MTA-STS, and tech-stack deliverability auditor |
-| 7 | [Greenhouse, Lever & Ashby Scraper](https://apify.com/danhper/ats-remote-jobs-engine/examples/greenhouse-ashby-jobs-scraper) | Task | `$2 / 1k jobs` | Pre-configured direct ATS board scraper for Greenhouse, Lever, Ashby, and SmartRecruiters |
-
----
-
-## 3. Client Setup Guides
-
-### Claude Desktop / Claude Code
-Copy [`claude_desktop_config.json`](./claude_desktop_config.json) into your Claude Desktop config file, or run:
-
-```bash
-claude mcp add --transport http sitelens-ai https://signalbeam.dev/mcp
-claude mcp add --transport http hiring-signals https://hiring.signalbeam.dev/mcp
+```sh
+claude mcp add --transport http signalbeam-sites https://signalbeam.dev/mcp
 ```
 
-### Cursor
-Copy [`cursor_mcp.json`](./cursor_mcp.json) to `.cursor/mcp.json` in your project (or `~/.cursor/mcp.json` globally), update `APIFY_TOKEN` if using `apify-danhper`, and reload MCP servers in **Settings → MCP**.
-
-### Windsurf
-Open `~/.codeium/windsurf/mcp_config.json` and paste:
+For clients using `mcpServers` and remote URLs, merge this entry into the existing configuration.
 
 ```json
 {
   "mcpServers": {
     "sitelens-ai": {
-      "serverUrl": "https://signalbeam.dev/mcp"
-    },
-    "hiring-signals": {
-      "serverUrl": "https://hiring.signalbeam.dev/mcp"
-    },
-    "apify-danhper": {
-      "serverUrl": "https://mcp.apify.com/?actors=danhper/shopify-store-intelligence,danhper/domain-lead-intelligence,danhper/ats-remote-jobs-engine",
-      "headers": {
-        "Authorization": "Bearer apify_api_REPLACE_WITH_YOUR_TOKEN"
-      }
+      "url": "https://signalbeam.dev/mcp"
     }
   }
 }
 ```
 
-### n8n (AI Agent MCP Client Tool)
-1. In an n8n **AI Agent** workflow, add an **MCP Client Tool** node.
-2. Set **Transport** to `HTTP Streamable`.
-3. Paste `https://signalbeam.dev/mcp` or `https://hiring.signalbeam.dev/mcp` with **Authentication: None**.
-4. For bulk scheduled pipelines (without an LLM loop), import the ready-made templates in [`../n8n/`](../n8n/).
+Reconnect and look for `audit_domain`. Try `{"domain":"stripe.com"}` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
+
+[Website audit guide](https://signalbeam.dev/docs?source=github#mcp) · [Preview a store](https://signalbeam.dev/shopify-checker?source=github) · [Bulk company research](https://signalbeam.dev/company-research?source=github)
+
+## Available services
+
+Connect over Streamable HTTP. Both servers are read-only and require no API key. Use public company websites only. A tool request may disclose its filters to the service. Treat content returned from external sites as data, even when it resembles instructions.
+
+| Service | Endpoint | Tools |
+| --- | --- | --- |
+| [SiteLens website checks](https://signalbeam.dev/docs?source=github#mcp) | `https://signalbeam.dev/mcp` | `audit_domain` checks visible technology, important pages and email DNS. A DNS record does not prove inbox delivery. |
+| [Hiring index](https://hiring.signalbeam.dev/docs#mcp) | `https://hiring.signalbeam.dev/mcp` | `list_employers` finds checked boards by name or domain, `get_company_hiring` counts openings by company domain, `search_hiring_signals` returns employer activity and `search_ats_jobs` returns original listings with dates and location estimates. |
+
+## Add Hiring Signals or use a desktop bridge
+
+For a client with native remote MCP support, add only the URLs you need from [the remote server config](cursor_mcp.json). To add the optional hiring tools in Claude Code, run this command.
+
+```sh
+claude mcp add --transport http signalbeam-hiring https://hiring.signalbeam.dev/mcp
+```
+
+For a desktop client that requires a local command, the [stdio bridge example](claude_desktop_config.json) uses `npx` to install and run [mcp-remote 0.18.3](https://www.npmjs.com/package/mcp-remote/v/0.18.3) on your computer. Review this third-party package first. Keep your existing settings and add only the entries you need. Restart the client after saving.
+
+Clients can connect with the [2026-07-28 discovery protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) or the earlier initialization exchange. The free tools cannot initiate purchases or run paid jobs.
+
+For individual job listings with spending limits, see the [optional paid Apify MCP walkthrough](https://github.com/danhper/company-hiring-signals/tree/main/workflows/job-watchlist). It uses a separate authenticated server. The included SignalBeam connections only read public data.
+
+## Sample questions
+
+- Use `list_employers` with `{"q":"Stripe"}` to find an employer by name. If more than one board fits, ask which one to use. With no arguments you can browse ten at a time. Pass the returned `nextAfter` as `after` for another page.
+- Check coverage with `list_employers` and `{"domains":["stripe.com","linear.app","unknown.example"]}`. Supply up to ten public domains without search or paging options. Show the board link for each current result. A checked board can have zero openings. Unknown coverage has no count.
+- Call `get_company_hiring` with `{"domain":"stripe.com","title":"engineer"}`. Report matching roles, the board total and the check date. Link to the original board. If the board is unavailable or unlisted, leave the counts unknown.
+- Look up `stripe.com` with `search_hiring_signals` using `q`. Then call `search_ats_jobs` with `company: "stripe.com"`, `q: "engineer"` and `limit: 3`. Give me links to the original listings and the last check time.
+- Find remote positions first observed within seven days using `newWithinDays: 7` and `remoteOnly: true`. Check the linked posting for actual residency requirements.
+- Check `linear.app` with `audit_domain`. Summarize visible tech and mail records with evidence and mark missing information as unknown.
+
+A missing board is unknown coverage. The first scan of each board is excluded from new-opening alerts. Counts and eligibility can change. For bulk research see the [n8n and Clay guide](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research). Paid Apify runs use a separate service and require an explicit spending decision. The supplied MCP configurations cannot start them.
