@@ -12,7 +12,7 @@ Use Node.js 22 or newer. No dependencies, tokens, network access or spending for
 git clone https://github.com/danhper/shopify-price-stock-monitor.git
 cd shopify-price-stock-monitor/shopify-price-stock-monitor
 node src/monitor.mjs --demo
-node src/monitor.mjs --stores example.com --max-products 100 --dry-run
+node src/monitor.mjs --stores example.com --max-products 25 --dry-run
 ```
 
 The demo compares two fictional snapshots and reports two changes on the same SKU.
@@ -21,12 +21,16 @@ The demo compares two fictional snapshots and reports two changes on the same SK
 | --- | --- | --- | --- | --- |
 | LIN-OLV-M | Olive / M | $80, sold out | $64, available | 20% price drop and restock |
 
-**Live checks cost $0.80 per 1,000 products on Apify.** One 100-product store costs up to $0.08 per run or $2.40 over 30 daily checks at that rate. Variants are included. The author publishes the paid Actor. There is no separate fee for this monitor.
+**Check 25 products for up to $0.02 per run in product charges.** Daily checks at that limit cost up to $0.60 over 30 days at the $0.80 per 1,000 product base rate. Variants are included. Review the rate and any platform charges in Apify. The author publishes the paid Actor. There is no separate fee for this monitor.
+
+When a shop has more products than your limit, the sample can change. The monitor compares prices and stock for products present in consecutive checks and keeps the last complete catalog for membership changes. Use `--collection` to focus the sample. A short or failed check stops before advancing the baseline.
+
+[Set up your first sample](shopify-price-stock-monitor/README.md#run-a-live-check) · [See what happens at the limit](shopify-price-stock-monitor/README.md#how-the-baseline-works)
 
 ## Choose your workflow
 
 - **One spreadsheet** — Open [the Apify example](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export), set the URL and product cap, then download **CSV by SKU**. A store can omit SKUs or restrict its catalog.
-- **Daily changes** — Use [the CLI or GitHub Actions](shopify-price-stock-monitor/). A failed catalog page, a capped check or an unexpected drop over 40% suppresses removal alerts. Storefront availability does not give exact inventory levels.
+- **Daily changes** — Use [the CLI or GitHub Actions](shopify-price-stock-monitor/). Catalog additions and removals require complete checks and a drop of no more than 40% from the last complete catalog. Storefront availability does not give exact inventory levels.
 - **n8n and Slack** — Import [the Shopify workflow](n8n/shopify-price-stock-alerts.json), set an HTTP Header Auth credential and choose a channel. The workflow compares only observed products. Use the CLI for removal detection or large catalogs.
 - **Local development** — Run `node --test tests/*.test.mjs` from the inner directory.
 

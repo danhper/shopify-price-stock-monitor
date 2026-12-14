@@ -1,53 +1,68 @@
 # Shopify Price & Stock Monitor
 
-A zero-dependency Node.js 22+ tool and ready-to-fork GitHub Actions workflow that tracks competitor Shopify catalogs daily for **price drops, price increases, restocks, out-of-stock transitions, new launches, and catalog removals** — powered by [`danhper/shopify-store-intelligence`](https://apify.com/danhper/shopify-store-intelligence) in `catalog_only` mode.
+Compare prices and stock by variant on public Shopify catalogs you have permission to monitor. The Node.js 22+ CLI and GitHub Actions template use Shopify Store Intelligence in catalog-only mode. Complete catalog checks can also detect product additions and removals. [Shopify Store Intelligence](https://apify.com/danhper/shopify-store-intelligence)
 
-## Cost Math (`catalog_only` mode: `$0.80 / 1,000 products`)
+## Try it offline
 
-Each daily snapshot calls `danhper/shopify-store-intelligence` with `mode: "catalog_only"`, which charges `$0.0008` per exported product (with all variant SKUs, prices, compare-at discounts, and stock availability included inside each product record — no separate store-profile fee, no browser proxy costs):
-
-| Monitored Catalog Size | Daily Cost | Monthly Cost (30 days) |
-| --- | ---: | ---: |
-| 100 products (e.g., 1 store or collection) | `$0.08 / day` | **`$2.40 / mo`** |
-| **500 products** (e.g., 2–3 competitor stores) | **`$0.40 / day`** | **`$12.00 / mo`** |
-| 1,000 products | `$0.80 / day` | **`$24.00 / mo`** |
-| 2,500 products | `$2.00 / day` | **`$60.00 / mo`** |
-
-> **Transparent billing note:** Every scheduled full snapshot processes the store's products and incurs product events even on days when no prices or stock levels change. Use `COLLECTION_HANDLE` or `MAX_PRODUCTS_PER_STORE` to cap spend predictably.
-
-## When removals are suppressed
-
-Partial scrapes, temporary store rate limits (`429`/`503`), or hitting `maxProductsPerStore` can make a naive diff engine fire hundreds of bogus "product removed" alerts and corrupt your baseline.
-
-`src/diff.mjs` enforces two strict guards automatically:
-1. **Incomplete-snapshot suppression:** Whenever `currentSnapshot.incomplete === true` (run failed, Apify charge limit hit, store error, or `maxProductsPerStore` cap reached), all `removed_product` alerts are suppressed while still reporting real price/stock changes on products that *were* fetched.
-2. **>40% drop circuit breaker:** Even if no error flag was set, if the current product count drops by **more than 40%** compared to the previous baseline, `removed_product` alerts are suppressed and missing products stay in the baseline. Observed prices and availability can still advance.
-
-## Quick start
-
-Run from the folder containing `src/monitor.mjs`, with Node.js 22 or newer.
+Run from the folder containing `src/monitor.mjs`.
 
 ```sh
 node src/monitor.mjs --demo
-node src/monitor.mjs --stores example.com --max-products 100 --dry-run
+node src/monitor.mjs --stores example.com --max-products 25 --dry-run
 ```
 
-The first command uses a local fixture. The second previews your input and spending limit. Neither reads credentials or calls Apify. For a live run, put an [Apify token](https://console.apify.com/settings/integrations) in your environment as `APIFY_TOKEN` and replace the sample domain with one you have permission to monitor.
+Use `--dry-run` to preview a check with your own options. Unknown or repeated flags stop before any request. The CLI strips paths, URL parameters and fragments from storefront URLs. Use `--collection` for a specific collection.
+
+The demo shows a price drop and a restock from fictional snapshots. The dry run shows the exact input and $0.02 ceiling for the sample configuration. Both commands work without an Apify token or a live request.
+
+## Cost per check
+
+The base rate is $0.0008 per exported product, including all of its variants. Every live check starts one Actor run, even when prices and stock stay the same. The monitor sets the Apify run limit to $0.0008 × the product limit per store × the number of distinct storefront domains.
+
+| Products across all monitored stores | At the base rate per check | Daily checks for 30 days |
+| --- | ---: | ---: |
+| 25 | $0.02 | $0.60 |
+| 100 | $0.08 | $2.40 |
+| 500 | $0.40 | $12.00 |
+| 1,000 | $0.80 | $24.00 |
+
+Apify requires a run ceiling of at least $0.01 for this Actor. At the base rate, the combined product limits must cover at least 13 products. Smaller ceilings fail before an Actor starts.
+
+Check the Actor's current rates and your plan's platform charges before enabling paid checks. The JSON report shows the requested run ceiling and an estimate based on exported products. See Apify for the settled charge. [Apify run limits](https://docs.apify.com/api/v2/actors-runs-post)
+
+## Run a live check
+
+Set `APIFY_TOKEN` to an Apify API token and replace `example.com` with the final storefront domain. [Apify token settings](https://console.apify.com/settings/integrations)
 
 ```sh
-node src/monitor.mjs --stores example.com --max-products 100
+node src/monitor.mjs --stores example.com --max-products 25
 ```
 
-Use `--stores` or `STORE_URLS` for comma-separated URLs. `--max-products` or `MAX_PRODUCTS_PER_STORE` limits each store separately (default 100). To monitor a collection, use `--collection` or `COLLECTION_HANDLE`. Pass `--snapshot-dir` or `SNAPSHOT_DIR` to choose where to keep snapshots. Store and collection checks keep separate baselines. To send alerts, configure `SLACK_WEBHOOK_URL` or `DISCORD_WEBHOOK_URL`. The monitor returns a nonzero status for failed or unverified runs. Failed notifications can be retried and might be delivered twice if one channel succeeds and another fails.
+- Set `--stores` or `STORE_URLS` to a comma-separated list of storefront URLs.
+- Set `--max-products` or `MAX_PRODUCTS_PER_STORE` to the product limit for each store. The default is 100.
+- Set `--collection` or `COLLECTION_HANDLE` to monitor the same Shopify collection handle on each selected store. Each storefront and collection scope has its own baseline.
+- Set `--snapshot-dir` or `SNAPSHOT_DIR` to choose where to keep snapshots locally. The default is `snapshots`.
+- Set `SLACK_WEBHOOK_URL` or `DISCORD_WEBHOOK_URL` to receive alerts.
+
+## How the baseline works
+
+A successful check reaching the product limit is a **sample**. For example, 25 products at the exact $0.02 ceiling can use the entire budget. The first check saves those products, and later checks report price and stock changes for products observed in consecutive checks. Product order and sample membership can change. Samples keep any previous complete catalog available for future complete comparisons.
+
+Catalog additions and removals require a complete previous catalog and a complete current catalog. A drop of more than 40% from the previous complete catalog withholds both alerts and keeps that catalog available. Price and stock changes on products observed in both checks can still be reported.
+
+A failed Actor run, failed catalog page, unverified storefront, inconsistent output or spending limit reached before all stores hit their product limits stops the check before baseline updates. If a requested store returns no products, the monitor cannot verify its coverage from the Actor output. Check the final store URL and collection handle.
+
+Delivery occurs before baselines advance. If a webhook fails after another channel already received an alert, the delivered alert can appear again. Review the run in Apify before starting another paid check after an error or timeout. A fresh live invocation starts a fresh billable run.
 
 ## Daily checks with GitHub Actions
 
-1. Use the repository as a template to make a **private** copy. Never put API tokens in your code. Leave the workflow's live box unchecked to test an offline sample.
-2. In **Settings → Secrets and variables → Actions**, add `APIFY_TOKEN` as a secret. Optionally add the two notification URLs as secrets.
-3. Add a repository variable `SHOPIFY_STORE_URLS` with the comma-separated store list, plus `MAX_PRODUCTS_PER_STORE`. Start small. Product limits apply to each domain on every run.
-4. Run **Daily Shopify Price & Stock Monitor** manually with the live box checked and confirm the baseline. To opt into daily paid checks at 09:00 UTC, set `ENABLE_DAILY_MONITOR` to `true`. Set it to `false` to stop. GitHub runner and cache allowances depend on your plan.
+1. Use the template to make a **private** copy. Open **Daily Shopify Price & Stock Monitor** and run it with **live** unchecked to try the offline demo.
+2. In **Settings → Secrets and variables → Actions**, add `APIFY_TOKEN` as a secret. Add the optional notification URLs as secrets.
+3. Set the repository variable `SHOPIFY_STORE_URLS` and choose `MAX_PRODUCTS_PER_STORE`. Set `COLLECTION_HANDLE` if you want to restrict checks to one collection handle.
+4. Use **Run workflow** on the default branch with **live** checked. Verify the spending limit in the job log and confirm that a complete or sampled baseline was saved.
+5. Set `ENABLE_DAILY_MONITOR` to true to opt into a new paid check every day at 09:00 UTC. Set it to false to stop future scheduled checks. GitHub runner and cache allowances depend on your plan.
 
-The workflow stores snapshots in the Actions cache, so only use it with trusted collaborators. Cache eviction starts a new baseline. A dedicated private local directory provides more durable storage.
+Re-running an existing workflow will stop before the paid step. For a new live check, use **Run workflow** and select **live** again. Successful live checks save baselines to the Actions cache. Use the cache with trusted collaborators. Cache eviction starts a fresh baseline. For durable local storage, use a dedicated private directory and one monitor process.
 
 ## Related links
 

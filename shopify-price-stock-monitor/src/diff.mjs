@@ -69,6 +69,10 @@ export function normalizeSnapshot(input) {
   };
 }
 
+export function getCompleteSnapshot(snapshot) {
+  return snapshot?.incomplete ? snapshot.lastCompleteSnapshot ?? null : snapshot ?? null;
+}
+
 function getProductKey(product) {
   if (product.productId !== undefined && product.productId !== null) {
     return `id:${product.productId}`;
@@ -134,11 +138,10 @@ function compareEvents(a, b) {
 /**
  * Compare a previous Shopify catalog snapshot against a current snapshot.
  *
- * CRITICAL GUARD:
- * Suppresses `removed_product` alerts whenever:
- *   1. `currentSnapshot.incomplete === true`, OR
- *   2. Current product count drops by >40% (configurable via `maxRemovalDropRatio`)
- *      relative to the previous snapshot count.
+ * Compare price and stock on products present in both observations.
+ * Compare catalog membership only with a complete current snapshot and a
+ * complete prior snapshot. A drop over the configured threshold also
+ * suppresses catalog changes.
  *
  * @param {object | Array | null | undefined} previousInput
  * @param {object | Array} currentInput
@@ -177,13 +180,16 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
         newProducts: 0,
         removedProducts: 0,
         removedProductsSuppressed: 0,
-        removalsSuppressed: false,
-        suppressionReasons: [],
+        removalsSuppressed: current.incomplete,
+        suppressionReasons: current.incomplete ? ['current_snapshot_incomplete'] : [],
+        unexpectedCountDrop: false,
       },
     };
   }
 
   const previous = normalizeSnapshot(previousInput);
+  const completeBaseline = getCompleteSnapshot(previousInput);
+  const previousCatalog = normalizeSnapshot(completeBaseline);
   const previousCount = previous.products.length;
   const currentCount = current.products.length;
 
@@ -197,14 +203,19 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     currProductMap.set(getProductKey(product), product);
   }
 
-  // Evaluate removal suppression guard
+  const previousCatalogMap = completeBaseline
+    ? new Map(previousCatalog.products.map((product) => [getProductKey(product), product]))
+    : prevProductMap;
   const suppressionReasons = [];
-  if (current.incomplete) {
-    suppressionReasons.push('current_snapshot_incomplete');
-  }
-  if (previousCount > 0) {
-    const dropRatio = (previousCount - currentCount) / previousCount;
+  if (!completeBaseline) suppressionReasons.push('previous_catalog_unverified');
+  if (current.incomplete) suppressionReasons.push('current_snapshot_incomplete');
+
+  let unexpectedCountDrop = false;
+  const previousCatalogCount = previousCatalogMap.size;
+  if (!current.incomplete && completeBaseline && previousCatalogCount > 0) {
+    const dropRatio = (previousCatalogCount - currProductMap.size) / previousCatalogCount;
     if (dropRatio > maxRemovalDropRatio) {
+      unexpectedCountDrop = true;
       suppressionReasons.push(
         `unexpected_count_drop_${Math.round(dropRatio * 100)}pct_exceeds_${Math.round(maxRemovalDropRatio * 100)}pct`,
       );
@@ -219,7 +230,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
   for (const [productKey, currProduct] of currProductMap.entries()) {
     const prevProduct = prevProductMap.get(productKey);
 
-    if (!prevProduct) {
+    if (!removalsSuppressed && !previousCatalogMap.has(productKey)) {
       events.push({
         type: 'new_product',
         storeDomain: currProduct.storeDomain ?? storeDomain,
@@ -235,8 +246,8 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
         inStock: typeof currProduct.inStock === 'boolean' ? currProduct.inStock : null,
         variantCount: Array.isArray(currProduct.variants) ? currProduct.variants.length : 0,
       });
-      continue;
     }
+    if (!prevProduct) continue;
 
     const prevVariants = Array.isArray(prevProduct.variants) ? prevProduct.variants : [];
     const currVariants = Array.isArray(currProduct.variants) ? currProduct.variants : [];
@@ -307,7 +318,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
   }
 
   // 2. Detect removed products (guarded against incomplete/truncated snapshots)
-  for (const [productKey, prevProduct] of prevProductMap.entries()) {
+  for (const [productKey, prevProduct] of previousCatalogMap.entries()) {
     if (currProductMap.has(productKey)) continue;
 
     if (removalsSuppressed) {
@@ -343,6 +354,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     removedProductsSuppressed,
     removalsSuppressed,
     suppressionReasons,
+    unexpectedCountDrop,
   };
 
   return {
@@ -368,7 +380,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
 export function shouldPreserveBaseline(diffResult) {
   if (!diffResult) return true;
   if (diffResult.currentIncomplete) return true;
-  if (diffResult.summary?.removalsSuppressed) return true;
+  if (diffResult.summary?.unexpectedCountDrop) return true;
   return false;
 }
 
@@ -423,12 +435,13 @@ export function formatMarkdownSummary(diffResult, options = {}) {
   lines.push(`${bold(`Shopify Catalog Monitor — ${storeDomain}`)}`);
 
   if (diffResult.isBaseline) {
-    lines.push(`Baseline snapshot saved (${currentProductCount} products). Change alerts will fire on the next run.`);
+    const label = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
+    lines.push(`${label} saved (${currentProductCount} products).`);
     return lines.join('\n');
   }
 
   const statParts = [
-    `Products: ${previousProductCount} → ${currentProductCount}`,
+    `Observed products: ${previousProductCount} → ${currentProductCount}`,
     `🔻 Drops: ${summary.priceDrops}`,
     `🔺 Increases: ${summary.priceIncreases}`,
     `✅ Restocks: ${summary.restocks}`,
@@ -440,7 +453,7 @@ export function formatMarkdownSummary(diffResult, options = {}) {
 
   if (summary.removalsSuppressed) {
     lines.push(
-      `⚠️ ${bold('Removal alerts suppressed')} (${summary.removedProductsSuppressed} missing products hidden; reasons: ${summary.suppressionReasons.join(', ')}). Previous baseline preserved.`,
+      `⚠️ ${bold('Removal alerts suppressed')} (${summary.removedProductsSuppressed} products omitted from removal alerts). Catalog additions are also withheld for this check.`,
     );
   }
 
@@ -484,8 +497,9 @@ export function formatSlackBlocks(diffResult, options = {}) {
   const maxItemsPerSection = options.maxItemsPerSection ?? 8;
   const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
 
+  const baselineLabel = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
   const fallbackText = diffResult.isBaseline
-    ? `Shopify Monitor (${storeDomain}): Baseline saved (${currentProductCount} products).`
+    ? `Shopify Monitor (${storeDomain}): ${baselineLabel} saved (${currentProductCount} products).`
     : `Shopify Monitor (${storeDomain}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
 
   const blocks = [
@@ -504,14 +518,14 @@ export function formatSlackBlocks(diffResult, options = {}) {
       type: 'section',
       text: {
         type: 'mrkdwn',
-        text: `Saved initial baseline with *${currentProductCount}* products. Alerts will begin on the next scheduled run.`,
+        text: `${baselineLabel} saved with *${currentProductCount}* products.`,
       },
     });
   } else {
     blocks.push({
       type: 'section',
       fields: [
-        { type: 'mrkdwn', text: `*Catalog Size*\n${previousProductCount} → ${currentProductCount}` },
+        { type: 'mrkdwn', text: `*Observed Products*\n${previousProductCount} → ${currentProductCount}` },
         { type: 'mrkdwn', text: `*Price Changes*\n🔻 ${summary.priceDrops} drops · 🔺 ${summary.priceIncreases} increases` },
         { type: 'mrkdwn', text: `*Inventory*\n✅ ${summary.restocks} restocks · 🚫 ${summary.outOfStock} OOS` },
         { type: 'mrkdwn', text: `*Catalog Diff*\n🆕 ${summary.newProducts} new · 🗑️ ${summary.removedProducts} removed` },
@@ -523,7 +537,7 @@ export function formatSlackBlocks(diffResult, options = {}) {
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: `⚠️ *Removal alerts suppressed* (${summary.removedProductsSuppressed} products omitted from alert; guard: \`${summary.suppressionReasons.join(', ')}\`). Previous baseline was preserved.`,
+          text: `⚠️ *Removal alerts suppressed* (${summary.removedProductsSuppressed} products omitted from removal alerts). Catalog additions are also withheld for this check.`,
         },
       });
     }

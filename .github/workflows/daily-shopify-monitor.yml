@@ -23,6 +23,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event.repository.private && vars.ENABLE_DAILY_MONITOR == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      STORE_URLS: ${{ vars.SHOPIFY_STORE_URLS }}
+      MAX_PRODUCTS_PER_STORE: ${{ vars.MAX_PRODUCTS_PER_STORE || '100' }}
+      COLLECTION_HANDLE: ${{ vars.COLLECTION_HANDLE }}
     defaults:
       run:
         shell: bash
@@ -42,10 +46,10 @@ jobs:
         if: github.event_name == 'schedule' || inputs.live
         env:
           PRIVATE_REPO: ${{ github.event.repository.private }}
-          STORE_URLS: ${{ vars.SHOPIFY_STORE_URLS }}
-          MAX_PRODUCTS_PER_STORE: ${{ vars.MAX_PRODUCTS_PER_STORE || '100' }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           test "$PRIVATE_REPO" = true || { echo 'Use a private repository for real snapshots.'; exit 1; }
+          test "$RUN_ATTEMPT" = 1 || { echo 'Check the prior Apify run before starting a fresh paid check with Run workflow.'; exit 1; }
           node src/monitor.mjs --dry-run
       - uses: actions/cache/restore@v4
         if: github.event_name == 'schedule' || inputs.live
@@ -54,16 +58,16 @@ jobs:
           key: shopify-catalog-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: shopify-catalog-
       - name: Run live monitor
+        id: live_check
         if: github.event_name == 'schedule' || inputs.live
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          STORE_URLS: ${{ vars.SHOPIFY_STORE_URLS }}
-          MAX_PRODUCTS_PER_STORE: ${{ vars.MAX_PRODUCTS_PER_STORE || '100' }}
         run: node src/monitor.mjs
-      - uses: actions/cache/save@v4
-        if: success() && (github.event_name == 'schedule' || inputs.live)
+      - name: Cache verified catalog or sample baselines
+        uses: actions/cache/save@v4
+        if: success() && steps.live_check.outcome == 'success'
         with:
           path: shopify-price-stock-monitor/snapshots
           key: shopify-catalog-${{ github.run_id }}-${{ github.run_attempt }}

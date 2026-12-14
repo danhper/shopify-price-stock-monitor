@@ -262,3 +262,12 @@ describe('formatters — Slack, Discord, and Markdown', () => {
     assert.ok(markdown.includes('Removal alerts suppressed'));
   });
 });
+
+it('changing the storefront currency cannot produce a false price drop or Slack mention', () => {
+  const one = (price, currency, available) => [{ productId: 2, storeDomain: 'example.org', title: '<!channel>', currency,
+    variants: [{ id: 9, price, sku: '<@U123>', available }] }];
+  const result = diffSnapshots(one(110, 'USD', false), one(100, 'GBP', true));
+  assert.equal(result.summary.priceDrops, 0);
+  assert.equal(result.summary.restocks, 1);
+  assert.doesNotMatch(JSON.stringify(formatSlackBlocks(result)), /<!channel>|<@U123>/);
+});
