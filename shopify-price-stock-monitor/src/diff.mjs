@@ -96,11 +96,19 @@ function getVariantKey(variant, index) {
   return `idx:${index}`;
 }
 
+function normalizeCurrency(value) {
+  if (typeof value !== 'string') return null;
+  const code = value.trim();
+  return /^[a-zA-Z]{3}$/.test(code) ? code.toUpperCase() : null;
+}
+
 function toFinitePrice(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num) || num < 0) return null;
-  return Math.round(num * 100) / 100;
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    value = Number(value);
+  }
+  if (!Number.isFinite(value) || value < 0) return null;
+  const cents = Math.round(value * 100);
+  return Number.isSafeInteger(cents) ? (cents || 0) / 100 : null;
 }
 
 function roundTwo(value) {
@@ -109,7 +117,7 @@ function roundTwo(value) {
 
 function formatMoney(amount, currency) {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return 'N/A';
-  const code = currency ? String(currency).toUpperCase() : '';
+  const code = normalizeCurrency(currency) ?? '';
   const fixed = amount.toFixed(2);
   if (code === 'USD') return `$${fixed}`;
   if (code === 'EUR') return `€${fixed}`;
@@ -171,6 +179,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       currentProductCount: current.products.length,
       currentIncomplete: current.incomplete,
       events: [],
+      warnings: [],
       summary: {
         totalEvents: 0,
         priceDrops: 0,
@@ -183,6 +192,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
         removalsSuppressed: current.incomplete,
         suppressionReasons: current.incomplete ? ['current_snapshot_incomplete'] : [],
         unexpectedCountDrop: false,
+        priceComparisonsSkippedCurrency: 0,
       },
     };
   }
@@ -225,6 +235,9 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
 
   const events = [];
   let removedProductsSuppressed = 0;
+  let priceComparisonsSkippedCurrency = 0;
+  let skippedDueToMissingCurrency = false;
+  let skippedDueToChangedCurrency = false;
 
   // 1. Detect new products and variant-level price / stock transitions
   for (const [productKey, currProduct] of currProductMap.entries()) {
@@ -240,7 +253,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
         url: currProduct.url ?? null,
         vendor: currProduct.vendor ?? null,
         productType: currProduct.productType ?? null,
-        currency: currProduct.currency ?? null,
+        currency: normalizeCurrency(currProduct.currency),
         priceMin: toFinitePrice(currProduct.priceMin),
         priceMax: toFinitePrice(currProduct.priceMax),
         inStock: typeof currProduct.inStock === 'boolean' ? currProduct.inStock : null,
@@ -257,7 +270,12 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       prevVariantMap.set(getVariantKey(v, idx), v);
     });
 
-    const currency = currProduct.currency ?? prevProduct.currency ?? null;
+    const prevCurrency = normalizeCurrency(prevProduct.currency);
+    const currCurrency = normalizeCurrency(currProduct.currency);
+    const currencyMissing = prevCurrency === null || currCurrency === null;
+    const currencyChanged = !currencyMissing && prevCurrency !== currCurrency;
+    const currenciesComparable = !currencyMissing && !currencyChanged;
+    const currency = currCurrency;
 
     currVariants.forEach((currVariant, idx) => {
       const variantKey = getVariantKey(currVariant, idx);
@@ -276,23 +294,29 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
         currency,
       };
 
-      // Price comparison (only when both prices are valid numbers)
+      // Price comparison (only when both prices are valid numbers and currencies are comparable)
       const oldPrice = toFinitePrice(prevVariant.price);
       const newPrice = toFinitePrice(currVariant.price);
-      if (oldPrice !== null && newPrice !== null && prevProduct.currency === currProduct.currency) {
-        const delta = roundTwo(newPrice - oldPrice);
-        if (Math.abs(delta) >= minPriceDelta) {
-          const pctChange = oldPrice > 0 ? roundTwo((delta / oldPrice) * 100) : null;
-          events.push({
-            ...base,
-            type: delta < 0 ? 'price_drop' : 'price_increase',
-            oldPrice,
-            newPrice,
-            priceDelta: delta,
-            pctChange,
-            compareAtPrice: toFinitePrice(currVariant.compareAtPrice),
-            available: typeof currVariant.available === 'boolean' ? currVariant.available : null,
-          });
+      if (oldPrice !== null && newPrice !== null) {
+        if (currenciesComparable) {
+          const delta = roundTwo(newPrice - oldPrice);
+          if (Math.abs(delta) >= minPriceDelta) {
+            const pctChange = oldPrice > 0 ? roundTwo((delta / oldPrice) * 100) : null;
+            events.push({
+              ...base,
+              type: delta < 0 ? 'price_drop' : 'price_increase',
+              oldPrice,
+              newPrice,
+              priceDelta: delta,
+              pctChange,
+              compareAtPrice: toFinitePrice(currVariant.compareAtPrice),
+              available: typeof currVariant.available === 'boolean' ? currVariant.available : null,
+            });
+          }
+        } else {
+          priceComparisonsSkippedCurrency += 1;
+          if (currencyMissing) skippedDueToMissingCurrency = true;
+          if (currencyChanged) skippedDueToChangedCurrency = true;
         }
       }
 
@@ -335,13 +359,27 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       url: prevProduct.url ?? null,
       vendor: prevProduct.vendor ?? null,
       productType: prevProduct.productType ?? null,
-      currency: prevProduct.currency ?? null,
+      currency: normalizeCurrency(prevProduct.currency),
       lastPriceMin: toFinitePrice(prevProduct.priceMin),
       lastPriceMax: toFinitePrice(prevProduct.priceMax),
     });
   }
 
   events.sort(compareEvents);
+
+  const warnings = [];
+  if (priceComparisonsSkippedCurrency > 0) {
+    const reason =
+      skippedDueToMissingCurrency && skippedDueToChangedCurrency
+        ? 'missing or changed currency'
+        : skippedDueToMissingCurrency
+          ? 'missing currency'
+          : 'changed currency';
+    const noun = priceComparisonsSkippedCurrency === 1 ? 'variant' : 'variants';
+    warnings.push(
+      `Skipped price comparisons for ${priceComparisonsSkippedCurrency} matched ${noun} due to ${reason}.`,
+    );
+  }
 
   const summary = {
     totalEvents: events.length,
@@ -355,6 +393,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     removalsSuppressed,
     suppressionReasons,
     unexpectedCountDrop,
+    priceComparisonsSkippedCurrency,
   };
 
   return {
@@ -366,6 +405,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     currentProductCount: currentCount,
     currentIncomplete: current.incomplete,
     events,
+    warnings,
     summary,
   };
 }
@@ -457,6 +497,13 @@ export function formatMarkdownSummary(diffResult, options = {}) {
     );
   }
 
+  if (summary.priceComparisonsSkippedCurrency > 0) {
+    const reason =
+      diffResult.warnings?.[0] ??
+      `Skipped price comparisons for ${summary.priceComparisonsSkippedCurrency} matched variants due to missing or changed currency.`;
+    lines.push(`⚠️ ${bold('Price alerts skipped')}: ${reason}`);
+  }
+
   if (events.length === 0) {
     lines.push('No price or stock changes detected.');
     return lines.join('\n');
@@ -538,6 +585,19 @@ export function formatSlackBlocks(diffResult, options = {}) {
         text: {
           type: 'mrkdwn',
           text: `⚠️ *Removal alerts suppressed* (${summary.removedProductsSuppressed} products omitted from removal alerts). Catalog additions are also withheld for this check.`,
+        },
+      });
+    }
+
+    if (summary.priceComparisonsSkippedCurrency > 0) {
+      const reason =
+        diffResult.warnings?.[0] ??
+        `Skipped price comparisons for ${summary.priceComparisonsSkippedCurrency} matched variants due to missing or changed currency.`;
+      blocks.push({
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `⚠️ *Price alerts skipped*: ${reason}`,
         },
       });
     }

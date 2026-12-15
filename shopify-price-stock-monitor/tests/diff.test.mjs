@@ -39,7 +39,7 @@ function makeProduct(id, overrides = {}) {
     priceMax: prices.length ? Math.max(...prices) : null,
     compareAtPriceMax: null,
     maxDiscountPct: null,
-    currency: overrides.currency ?? 'USD',
+    currency: 'currency' in overrides ? overrides.currency : 'USD',
     variantCount: variants.length,
     variants,
     images: [],
@@ -269,5 +269,132 @@ it('changing the storefront currency cannot produce a false price drop or Slack 
   const result = diffSnapshots(one(110, 'USD', false), one(100, 'GBP', true));
   assert.equal(result.summary.priceDrops, 0);
   assert.equal(result.summary.restocks, 1);
+  assert.equal(result.summary.priceComparisonsSkippedCurrency, 1);
+  assert.match(result.warnings[0], /1 matched variant.*changed currency/);
   assert.doesNotMatch(JSON.stringify(formatSlackBlocks(result)), /<!channel>|<@U123>/);
+});
+
+describe('diffSnapshots — currency and price safety', () => {
+  it('skips price alerts when both currencies are missing or invalid, warns with variant count, and preserves stock transitions', () => {
+    const prev = makeSnapshot([
+      makeProduct(1, {
+        currency: null,
+        variants: [
+          { id: 101, title: 'S', sku: 'S-1', price: 100, available: false },
+          { id: 102, title: 'M', sku: 'M-1', price: 100, available: true },
+        ],
+      }),
+      makeProduct(2, {
+        currency: '  ',
+        variants: [{ id: 201, title: 'L', sku: 'L-2', price: '50.00', available: true }],
+      }),
+    ]);
+    const curr = makeSnapshot([
+      makeProduct(1, {
+        currency: null,
+        variants: [
+          { id: 101, title: 'S', sku: 'S-1', price: 50, available: true },
+          { id: 102, title: 'M', sku: 'M-1', price: 50, available: false },
+        ],
+      }),
+      makeProduct(2, {
+        currency: 'US',
+        variants: [{ id: 201, title: 'L', sku: 'L-2', price: '25.00', available: true }],
+      }),
+    ]);
+
+    const diff = diffSnapshots(prev, curr);
+    assert.equal(diff.summary.priceDrops, 0);
+    assert.equal(diff.summary.priceIncreases, 0);
+    assert.equal(diff.summary.restocks, 1);
+    assert.equal(diff.summary.outOfStock, 1);
+    assert.equal(diff.summary.priceComparisonsSkippedCurrency, 3);
+    assert.equal(diff.warnings.length, 1);
+    assert.match(diff.warnings[0], /3 matched variants.*missing currency/);
+    assert.ok(formatMarkdownSummary(diff).includes('Price alerts skipped'));
+    assert.ok(formatSlackBlocks(diff).blocks.some((b) => b.text?.text?.includes('Price alerts skipped')));
+  });
+
+  it('normalizes three-letter ASCII currency codes and allows same-currency alerts', () => {
+    const prev = makeSnapshot([
+      makeProduct(1, {
+        currency: ' usd ',
+        variants: [{ id: 101, title: 'M', sku: 'SKU-1', price: '100.00', available: true }],
+      }),
+    ]);
+    const curr = makeSnapshot([
+      makeProduct(1, {
+        currency: 'USD',
+        variants: [{ id: 101, title: 'M', sku: 'SKU-1', price: '80.50', available: true }],
+      }),
+    ]);
+
+    const diff = diffSnapshots(prev, curr);
+    assert.equal(diff.summary.priceDrops, 1);
+    assert.equal(diff.summary.priceComparisonsSkippedCurrency, 0);
+    assert.deepEqual(diff.warnings, []);
+    assert.equal(diff.events[0].currency, 'USD');
+    assert.equal(diff.events[0].oldPrice, 100);
+    assert.equal(diff.events[0].newPrice, 80.5);
+  });
+
+  it('preserves valid zero prices and rejects whitespace, booleans, and non-decimal strings', () => {
+    const prev = makeSnapshot([
+      makeProduct(1, {
+        currency: 'USD',
+        variants: [
+          { id: 101, title: 'Zero to paid', sku: 'Z2P', price: '0.00', available: true },
+          { id: 102, title: 'Paid to zero', sku: 'P2Z', price: 20, available: true },
+          { id: 103, title: 'Whitespace', sku: 'WS', price: '   ', available: true },
+          { id: 104, title: 'Boolean false', sku: 'BF', price: false, available: true },
+          { id: 105, title: 'Boolean true', sku: 'BT', price: true, available: true },
+          { id: 106, title: 'Hex string', sku: 'HEX', price: '0x10', available: true },
+          { id: 107, title: 'Sci string', sku: 'SCI', price: '1e2', available: true },
+        ],
+      }),
+    ]);
+    const curr = makeSnapshot([
+      makeProduct(1, {
+        currency: 'USD',
+        variants: [
+          { id: 101, title: 'Zero to paid', sku: 'Z2P', price: 10, available: true },
+          { id: 102, title: 'Paid to zero', sku: 'P2Z', price: 0, available: true },
+          { id: 103, title: 'Whitespace', sku: 'WS', price: 15, available: true },
+          { id: 104, title: 'Boolean false', sku: 'BF', price: 15, available: true },
+          { id: 105, title: 'Boolean true', sku: 'BT', price: 15, available: true },
+          { id: 106, title: 'Hex string', sku: 'HEX', price: 15, available: true },
+          { id: 107, title: 'Sci string', sku: 'SCI', price: 15, available: true },
+        ],
+      }),
+    ]);
+
+    const diff = diffSnapshots(prev, curr);
+    assert.equal(diff.summary.priceIncreases, 1);
+    assert.equal(diff.summary.priceDrops, 1);
+    assert.equal(diff.summary.totalEvents, 2);
+    const increase = diff.events.find((e) => e.sku === 'Z2P');
+    assert.equal(increase.oldPrice, 0);
+    assert.equal(increase.newPrice, 10);
+    assert.equal(increase.pctChange, null);
+    const drop = diff.events.find((e) => e.sku === 'P2Z');
+    assert.equal(drop.oldPrice, 20);
+    assert.equal(drop.newPrice, 0);
+    assert.equal(drop.pctChange, -100);
+  });
+});
+
+it('never carries a previous currency into a new stock event or infers ASCII from Unicode', () => {
+  const one = (price, currency, available) => [{
+    productId: 17, storeDomain: 'example.org', currency,
+    variants: [{ id: 1, price, available }],
+  }];
+  for (const currency of [null, undefined, 'UſD', 'usd1']) {
+    const d = diffSnapshots(one(33, 'USD', false), one(26, currency, true));
+    assert.equal(d.events.length, 1);
+    assert.equal(d.events[0].type, 'restock');
+    assert.equal(d.events[0].currency, null);
+    assert.equal(d.summary.priceComparisonsSkippedCurrency, 1);
+  }
+  const d = diffSnapshots(one(15, 'EUR', true), one(1e308, 'EUR', true));
+  assert.equal(d.events.length, 0);
 });

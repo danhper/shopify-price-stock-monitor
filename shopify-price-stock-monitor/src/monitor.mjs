@@ -278,17 +278,24 @@ export async function runMonitor(config) {
   }
 
   const storeByDomain = new Map();
+  let strippedNonRootPath = false;
   for (const url of config.storeUrls) {
     const domain = normalizeStoreDomain(url);
     if (!domain) throw new Error('Provide valid storefront domains or HTTP(S) URLs in --stores.');
+    // The Actor only needs a storefront. Never forward or print a private
+    // product path, signed query or fragment from a pasted URL.
+    const scheme = /^https?:\/\//i.test(url);
+    const parsed = new URL(scheme ? url : 'https://' + url);
+    if (parsed.pathname !== '/' && parsed.pathname !== '') {
+      strippedNonRootPath = true;
+    }
     if (!storeByDomain.has(domain)) {
-      // The Actor only needs a storefront. Never forward or print a private
-      // product path, signed query or fragment from a pasted URL.
-      const scheme = /^https?:\/\//i.test(url);
-      const parsed = new URL(scheme ? url : 'https://' + url);
       storeByDomain.set(domain, scheme ? parsed.origin : parsed.hostname);
     }
   }
+  const warnings = strippedNonRootPath
+    ? ['Non-root storefront paths were stripped. The check covers the store catalog or the specified collection. It cannot select a region or an individual product by URL.']
+    : [];
   const storeDomains = [...storeByDomain.keys()];
   const { maxProductsPerStore } = config;
   const totalProductLimit = storeDomains.length * maxProductsPerStore;
@@ -311,6 +318,7 @@ export async function runMonitor(config) {
       note: 'Dry run enabled. No Apify run was started.',
       actorInput,
       estimatedMaxCostUsd: maxCharge,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
   if (!config.apifyToken) {
@@ -415,6 +423,7 @@ export async function runMonitor(config) {
       productChargeLimitReached: summary.productChargeLimitReached,
       estimatedProductEventCostUsd: summary.productsPushed * 8 / 10_000,
       totalProductsFetched: summary.productsPushed,
+      ...(warnings.length > 0 ? { warnings } : {}),
       stores: results.map(({ report }) => report),
     };
   } catch (error) {

@@ -171,8 +171,11 @@ test('ambiguous flags cannot silently trigger a paid run', async (t) => {
   ]);
   assert.equal(preview.status, 0);
   assert.equal(preview.requests.length, 0);
-  assert.deepEqual(JSON.parse(preview.stdout).actorInput.storeUrls, ['https://example.org', 'example.com']);
-  assert.doesNotMatch(preview.stdout, /private|hidden|secret/);
+  const previewReport = JSON.parse(preview.stdout);
+  assert.deepEqual(previewReport.actorInput.storeUrls, ['https://example.org', 'example.com']);
+  assert.equal(previewReport.warnings.length, 1);
+  assert.match(previewReport.warnings[0], /Non-root storefront paths were stripped/);
+  assert.doesNotMatch(preview.stdout, /private|hidden|secret|example\.org\/|example\.com\//);
 });
 
 test('a ceiling below the Actor minimum fails before any paid start', async (t) => {
@@ -431,4 +434,37 @@ test('an incomplete v1 baseline from a failed page does not produce alerts', asy
   await writeFile(path.join(directory, example + '.json'), JSON.stringify(old));
   const result = await check(directory, fixture(cappedRows, exhausted));
   assert.equal(reportFrom(result).stores[0].diff.isBaseline, true);
+});
+
+test('non-root storefront paths warn privately in dry-run and live JSON without leaking path, query, or input', async (t) => {
+  const directory = await setup(t);
+  const cleanPreview = await check(directory, fixture([]), ['--dry-run', '--stores=https://example.org/']);
+  assert.equal(cleanPreview.status, 0);
+  assert.equal(JSON.parse(cleanPreview.stdout).warnings, undefined);
+
+  const localizedPreview = await check(directory, fixture([]), [
+    '--dry-run',
+    '--stores=https://example.org/en-gb?market=uk#top',
+  ]);
+  assert.equal(localizedPreview.status, 0);
+  const dryReport = JSON.parse(localizedPreview.stdout);
+  assert.deepEqual(dryReport.actorInput.storeUrls, ['https://example.org']);
+  assert.equal(dryReport.warnings.length, 1);
+  assert.doesNotMatch(JSON.stringify(dryReport.warnings), /en-gb|market|uk|top|example\.org/);
+
+  const baseline = products(25).map((item) => ({ ...item, currency: null }));
+  baseline[0].variants[0].available = false;
+  await writeFile(path.join(directory, example + '.json'), JSON.stringify({ products: baseline }));
+  const current = products(25).map((item) => ({ ...item, currency: null }));
+  current[0].variants[0].price = 50;
+  current[0].variants[0].available = true;
+
+  const live = await check(directory, fixture(current, exhausted), ['--stores=https://example.org/products/shoe?token=secret']);
+  const liveReport = reportFrom(live);
+  assert.equal(liveReport.warnings.length, 1);
+  assert.doesNotMatch(live.stdout, /products\/shoe|token|secret/);
+  assert.equal(liveReport.stores[0].diff.summary.priceDrops, 0);
+  assert.equal(liveReport.stores[0].diff.summary.restocks, 1);
+  assert.equal(liveReport.stores[0].diff.summary.priceComparisonsSkippedCurrency, 25);
+  assert.match(liveReport.stores[0].diff.warnings[0], /25 matched variants.*missing currency/);
 });

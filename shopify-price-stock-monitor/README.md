@@ -11,7 +11,7 @@ node src/monitor.mjs --demo
 node src/monitor.mjs --stores example.com --max-products 25 --dry-run
 ```
 
-Use `--dry-run` to preview a check with your own options. Unknown or repeated flags stop before any request. The CLI strips paths, URL parameters and fragments from storefront URLs. Use `--collection` for a specific collection.
+Use `--dry-run` to preview the exact input before spending anything. Unknown or repeated flags stop before any request. The CLI removes paths, query parameters and fragments from store URLs. If you include a path, the report shows a warning without repeating it.
 
 The demo shows a price drop and a restock from fictional snapshots. The dry run shows the exact input and $0.02 ceiling for the sample configuration. Both commands work without an Apify token or a live request.
 
@@ -53,6 +53,12 @@ Catalog additions and removals require a complete previous catalog and a complet
 A failed Actor run, failed catalog page, unverified storefront, inconsistent output or spending limit reached before all stores hit their product limits stops the check before baseline updates. If a requested store returns no products, the monitor cannot verify its coverage from the Actor output. Check the final store URL and collection handle.
 
 Delivery occurs before baselines advance. If a webhook fails after another channel already received an alert, the delivered alert can appear again. Review the run in Apify before starting another paid check after an error or timeout. A fresh live invocation starts a fresh billable run.
+
+## Storefront and currency
+
+Use a store domain such as `www.example.com`. The check uses the root catalog. A product link or a path such as `/en-gb` cannot narrow the check to a single product or market. Use `--collection` for a collection. Confirm the same market for both checks, since stores can vary prices by location even within one currency.
+
+A price alert requires two nonnegative prices and matching three-letter currency codes. When either code is missing or changes, each store’s JSON report shows how many variant comparisons it skipped in `diff.summary.priceComparisonsSkippedCurrency`. The monitor still reports changes between explicit in-stock and sold-out values.
 
 ## Daily checks with GitHub Actions
 
