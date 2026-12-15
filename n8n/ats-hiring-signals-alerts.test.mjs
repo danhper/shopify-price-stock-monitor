@@ -191,10 +191,22 @@ test('malformed, foreign, duplicate or over-limit rows never advance history, ev
 });
 
 test('only exact provider paths or the known Stripe posting path can be linked, text cannot inject Slack commands', () => {
+  const euGreenhouse = row('greenhouse:eonio', 'eon.io', '4123456101',
+    'https://job-boards.eu.greenhouse.io/eonio/jobs/4123456101');
   const lever = row('lever:example', 'other.org', 'abc-123', 'https://jobs.lever.co/example/abc-123');
-  const request = index({ companyDomains: [...index().actorInput.companyDomains, lever.domain] });
-  for (const r of [linear, stripe, greenhouse(123), lever]) {
-    assert.ok(check(request, [r], {}).slackText.includes('<' + r.url + '|Posting>'));
+  const request = index({ companyDomains: [...index().actorInput.companyDomains, euGreenhouse.domain, lever.domain] });
+  for (const r of [linear, stripe, greenhouse(123), euGreenhouse, lever]) {
+    const out = check(request, [r], {});
+    assert.equal(out.matchCount, 1);
+    assert.ok(out.slackText.includes('<' + r.url + '|Posting>'));
+  }
+  for (const url of [
+    'https://boards.eu.greenhouse.io/eonio/jobs/4123456101',
+    'https://job-boards.eu.greenhouse.io/other/jobs/4123456101',
+  ]) {
+    const out = check(request, [{ ...euGreenhouse, url }], {});
+    assert.ok(out.slackText.includes('See Apify ID `' + euGreenhouse.id + '`'));
+    assert.doesNotMatch(out.slackText, /[<>]|https?:/);
   }
   const noise = '` <!channel> <@U12345> @here #general | *bold* https://evil.example/path\n\u202e';
   for (const url of [
