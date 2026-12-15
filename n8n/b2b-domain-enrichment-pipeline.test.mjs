@@ -66,6 +66,7 @@ test('inactive authenticated webhook uses one capped Actor call and an explicit 
   assert.deepEqual(workflow.pinData, {});
   assert.equal(workflow.settings.saveDataSuccessExecution, 'none');
   assert.equal(workflow.settings.saveDataErrorExecution, 'none');
+  assert.equal(workflow.settings.saveExecutionProgress, false);
   assert.equal(workflow.settings.saveManualExecutions, false);
   assert.deepEqual(workflow.nodes.map(n => n.type.split('.').at(-1)),
     ['stickyNote', 'webhook', 'code', 'httpRequest', 'code', 'if', 'slack', 'respondToWebhook']);
@@ -85,29 +86,46 @@ test('inactive authenticated webhook uses one capped Actor call and an explicit 
   assert.equal(http.parameters.authentication, 'genericCredentialType');
   assert.ok(http.parameters.sendQuery && http.parameters.sendBody && http.parameters.specifyBody === 'json');
   assert.equal(http.retryOnFail, false);
+  assert.equal(slack.retryOnFail, false);
   assert.equal(http.parameters.options.redirect.redirect.followRedirects, false);
-  assert.equal(http.parameters.options.response.response.fullResponse, true);
+  assert.deepEqual(http.parameters.options.response.response, {
+    fullResponse: true, neverError: true, responseFormat: 'json',
+  });
   assert.equal(slack.parameters.channelId.value, '');
   assert.equal(slack.parameters.otherOptions.unfurl_links, false);
   assert.equal(slack.parameters.otherOptions.unfurl_media, false);
-  assert.doesNotMatch(JSON.stringify(workflow), /apify_api_|[?&]token=|\$env\b|workers\.dev|stripe\.com|linear\.app/);
+  assert.doesNotMatch(JSON.stringify(workflow), /apify_api_|[?&]token=|\$env\b|workers\.dev|stripe\.com|linear\.app|toscrape\.com/);
 });
 
-test('the note uses training sites, limits the exported fields and keeps technology choices local', () => {
-  assert.deepEqual(sample, { domains: ['books.toscrape.com', 'quotes.toscrape.com'], targetTech: ['Bootstrap', 'jQuery'] });
+test('the preview uses web-scraping.dev, disables all hiring and contact flags, and limits exported fields', () => {
+  assert.deepEqual(sample, { domains: ['web-scraping.dev'], targetTech: ['Bootstrap', 'jQuery'] });
   const { plan, body, query } = request(sample);
   assert.deepEqual(body, {
-    domains: sample.domains, includeContacts: false, maxPagesPerDomain: 1, includeDnsAudit: true,
-    includeAiReadiness: true, companyResearch: false, hiringOnly: false, hiringIndexOnly: false, dnsOnly: false,
+    domains: ['web-scraping.dev'],
+    includeContacts: false,
+    maxPagesPerDomain: 1,
+    includeDnsAudit: true,
+    includeAiReadiness: true,
+    companyResearch: false,
+    hiringOnly: false,
+    authorizedSources: false,
+    hiringIndexOnly: false,
+    requireHiringHistory: false,
+    requireHiringEvidence: false,
+    dnsOnly: false,
   });
-  assert.equal(plan.estimatedMaxUsd, '0.006');
+  assert.equal(plan.estimatedMaxUsd, '0.003');
   assert.deepEqual(query, {
     timeout: '120', restartOnError: 'false', maxTotalChargeUsd: '0.01', format: 'json',
     fields: 'domain,mode,status,techNames,mailProvider,spfStatus,dmarcStatus,dmarcTesting,dns.deliverabilityScore,aiReadiness.score,aiReadiness.hasLlmsTxt',
   });
+  assert.doesNotMatch(query.fields, /hiring|job|contact|email/i);
   assert.doesNotMatch(JSON.stringify({ plan, body, query }), /private-header/);
   assert.match(notes, /permission/);
-  for (const price of ['0.003', '0.006', '0.01', '0.075', '0.08']) assert.ok(notes.includes('$' + price));
+  assert.match(notes, /paused/);
+  const emails = notes.match(/[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi);
+  assert.deepEqual(emails, ['contact@signalbeam.dev']);
+  for (const price of ['0.003', '0.01', '0.075', '0.08']) assert.ok(notes.includes('$' + price), price);
 });
 
 test('all 25 batch sizes have a rounded per-request ceiling on distinct normalized sites', () => {
@@ -119,30 +137,50 @@ test('all 25 batch sizes have a rounded per-request ceiling on distinct normaliz
     assert.equal(query.maxTotalChargeUsd, (Math.ceil(3 * i / 10) / 100).toFixed(2));
   }
   assert.throws(() => request({ domains }));
-  const single = request({ domain: 'https://www.TEAM.example.org/' });
-  const duplicates = request({ domains: Array(25).fill('team.example.org.') });
+  const single = request({ domain: 'https://www.WEB-SCRAPING.dev/' });
+  const duplicates = request({ domains: Array(25).fill('web-scraping.dev.') });
   assert.deepEqual(single, duplicates);
-  assert.deepEqual(single.body.domains, ['team.example.org']);
+  assert.deepEqual(single.body.domains, ['web-scraping.dev']);
   assert.equal(single.query.maxTotalChargeUsd, '0.01');
 });
 
-test('invalid hosts, mixed payloads, contact data and payment overrides stop before the HTTP node', () => {
+test('stale hiring modes, unapproved hosts, mixed payloads, contact data and payment overrides stop before HTTP', () => {
   for (const candidate of [
-    {}, null, { domains: [] }, { domains: 'example.org' }, { ...sample, domain: 'example.org' },
-    { ...sample, includeContacts: true }, { ...sample, maxTotalChargeUsd: 50 }, { ...sample, targetTech: 'jQuery' },
-    { ...sample, targetTech: ['<!channel>'] }, { ...sample, targetTech: ['test@example.org'] },
-  ]) assert.throws(() => request(candidate));
+    {}, null, [], ['web-scraping.dev'], { domains: [] }, { domains: 'web-scraping.dev' },
+    { ...sample, domain: 'web-scraping.dev' },
+    { ...sample, hiringOnly: true },
+    { ...sample, hiringIndexOnly: true },
+    { ...sample, authorizedSources: true },
+    { ...sample, requireHiringHistory: true },
+    { ...sample, requireHiringEvidence: true },
+    { ...sample, hiringTitleKeywords: ['engineer'] },
+    { ...sample, hiringTitleMatch: 'phrase' },
+    { ...sample, companyResearch: true },
+    { ...sample, companyUrl: 'https://web-scraping.dev' },
+    { ...sample, dnsOnly: true },
+    { ...sample, includeContacts: true },
+    { ...sample, maxTotalChargeUsd: 50 },
+    { ...sample, targetTech: 'jQuery' },
+    { ...sample, targetTech: ['<!channel>'] },
+    { ...sample, targetTech: ['test@example.org'] },
+  ]) assert.throws(() => request(candidate), JSON.stringify(candidate));
+
   for (const input of [
-    null, '', 1, '127.0.0.1', 'server.internal', 'localhost', 'allbirds.com', 'www.shop.allbirds.com',
+    null, '', 1, '127.0.0.1', 'server.internal', 'localhost',
+    'allbirds.com', 'www.shop.allbirds.com', 'https://ALLBIRDS.com/',
+    'smartrecruiters.com', 'careers.smartrecruiters.com', 'jobs.smartrecruiters.com', 'api.smartrecruiters.com',
+    'hiring.signalbeam.dev', 'careers.example', 'acme.test', 'acme.invalid',
     '<!channel>', 'https://test@example.org/', 'https://example.org?key=value', 'https://example.org/path',
     'example.org#fragment', 'example.org:7777', 'example.org\n<!here>', '`example.org`', 'www.www.example.org',
-  ]) assert.throws(() => request({ domains: ['example.org', input] }));
+  ]) assert.throws(() => request({ domains: ['web-scraping.dev', input] }), String(input));
+
   assert.throws(() => execute(prepare, [{ body: sample }, { body: sample }]));
 });
 
 test('verified scores, technology labels and DMARC review reach the requested domains in order', () => {
-  const [first, second] = sample.domains;
-  const { response, text, qualified } = audit({ ...sample, targetTech: [' JQUERY ', 'jQuery', 'bootstrap'] }, [
+  const first = sample.domains[0];
+  const second = 'practice.example.org';
+  const { response, text, qualified } = audit({ domains: [first, second], targetTech: [' JQUERY ', 'jQuery', 'bootstrap'] }, [
     row(second),
     row(first, { techNames: 'Bootstrap | jQuery | React', dns: undefined, 'dns.deliverabilityScore': 79,
       aiReadiness: undefined, 'aiReadiness.score': 69, 'aiReadiness.hasLlmsTxt': true, dmarcStatus: 'missing' }),
@@ -167,11 +205,12 @@ test('verified scores, technology labels and DMARC review reach the requested do
   assert.ok(!text.includes(second));
 });
 
-test('untrusted text, personal channels and raw DNS records never enter Slack or the webhook result', () => {
+test('untrusted text, stray hiring counts, personal channels and raw DNS records never enter Slack or the webhook result', () => {
   const [domain] = sample.domains;
   const untrusted = '` <!channel> <@U000000> test@example.org https://example.org/private\n+12345678900';
   const sent = audit({ domain, targetTech: ['Next.js'] }, [
     row(domain, {
+      openJobs: 42, matchingJobs: 7, hiringStatus: 'linked', jobTitle1: 'Engineer', jobUrl1: 'https://example.org/private',
       company: { title: untrusted }, contacts: { emails: [untrusted], socials: { linkedin: untrusted } },
       mailProvider: untrusted, dmarcStatus: untrusted, spfStatus: untrusted, dmarcTesting: untrusted,
       dns: { deliverabilityScore: untrusted, dmarc: { record: untrusted } },
@@ -181,7 +220,7 @@ test('untrusted text, personal channels and raw DNS records never enter Slack or
   ]);
   assert.equal(sent.qualified, true);
   assert.ok(sent.text.includes('`Next.js`'));
-  assert.doesNotMatch(JSON.stringify(sent), /@|channel|https:|private|12345678900|linkedin|publicEmails|title/);
+  assert.doesNotMatch(JSON.stringify(sent), /@|channel|https:|private|12345678900|linkedin|publicEmails|title|openJobs|matchingJobs|hiringStatus|jobUrl|jobTitle|42/);
   const [lead] = sent.response.leads;
   assert.deepEqual(lead.matchedTech, ['Next.js']);
   for (const key of ['deliverabilityScore', 'aiReadinessScore', 'hasLlmsTxt', 'emailProvider', 'dmarcPolicy', 'spfStrictness']) {
@@ -189,15 +228,19 @@ test('untrusted text, personal channels and raw DNS records never enter Slack or
   }
 });
 
-test('missing evidence is unknown and errors, duplicate rows and foreign results never qualify', () => {
-  const [domain, other] = sample.domains;
+test('missing evidence is unknown and stale modes, tampered plans, errors, duplicate rows and foreign results never qualify', () => {
+  const domain = sample.domains[0];
+  const other = 'practice.example.org';
   const plain = row(domain);
   const unknown = audit({ domain }, [row(domain, { dns: null, aiReadiness: null, dmarcStatus: 'unknown' })]);
   assert.equal(unknown.qualified, false);
   assert.equal(unknown.response.leads[0].deliverabilityScore, null);
   assert.equal(unknown.response.leads[0].hasLlmsTxt, null);
   for (const [records, status] of [
-    [[], 201], [[row(other)], 201], [[plain, plain], 201], [[row(domain, { mode: 'dns_only' })], 201],
+    [[], 201], [[row(other)], 201], [[plain, plain], 201],
+    [[row(domain, { mode: 'dns_only' })], 201],
+    [[row(domain, { mode: 'hiring_only', openJobs: 5 })], 201],
+    [[row(domain, { mode: 'company_research' })], 201],
     [[row(domain, { status: 'error', dmarcStatus: 'missing', techNames: 'HubSpot' })], 201],
     [[row(domain, { dmarcStatus: 'missing' })], 500], [{ error: 'private-error' }, 403],
   ]) {
@@ -208,7 +251,18 @@ test('missing evidence is unknown and errors, duplicate rows and foreign results
     assert.deepEqual(result.response.leads, [{ domain, status: 'error', qualified: false, signals: [] }]);
     assert.doesNotMatch(JSON.stringify(result), /private-error/);
   }
-  const partial = audit(sample, [row(domain, { dmarcTesting: true })]);
+
+  const { plan } = request(sample);
+  for (const override of [
+    { hiringOnly: true }, { authorizedSources: true }, { hiringIndexOnly: true },
+    { requireHiringHistory: true }, { requireHiringEvidence: true },
+    { companyResearch: true }, { includeContacts: true }, { dnsOnly: true },
+  ]) {
+    const tampered = { ...plan, actorInput: { ...plan.actorInput, ...override } };
+    assert.throws(() => execute(review, [{ statusCode: 201, body: [plain] }], { $: lookup(prepare, tampered) }));
+  }
+
+  const partial = audit({ domains: [domain, other] }, [row(domain, { dmarcTesting: true })]);
   assert.equal(partial.response.ok, false);
   assert.equal(partial.response.enrichedCount, 1);
   assert.equal(partial.response.qualifiedCount, 1);
