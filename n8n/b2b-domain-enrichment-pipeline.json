@@ -3,17 +3,17 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## B2B Domain Enrichment Pipeline\n\n**Actor:** `danhper/domain-lead-intelligence` (**$3.00 / 1,000 domains**)\n\n### Webhook Input Example\n```json\n{\n  \"domains\": [\"stripe.com\", \"linear.app\"],\n  \"targetTech\": [\"HubSpot\", \"Salesforce\", \"Shopify\", \"Stripe\"]\n}\n```\n### Setup\n1. Select a Header Auth credential in the HTTP Request node. Set the header name to `Authorization` and value to `Bearer YOUR_APIFY_TOKEN`.\n2. Connect Slack in **Notify Sales Channel in Slack** (or remove it to use as a pure Webhook API).\n3. Set a separate incoming Header Auth credential on the webhook and send 1 to 25 domains per request.",
-        "height": 260,
-        "width": 440
+        "width": 690,
+        "height": 610,
+        "content": "## Website technology, mail DNS and AI readiness\n\nOnly check public websites you have permission to audit automatically. Respect site terms. Use 1–25 hostnames or a single `domain`. Leading `www.` and duplicates are ignored. The sample uses two training sites.\n\n```json\n{\n  \"domains\": [\"books.toscrape.com\", \"quotes.toscrape.com\"],\n  \"targetTech\": [\"Bootstrap\", \"jQuery\"]\n}\n```\n\n**Every webhook call can start a paid Apify run.** At $0.003 per successful domain, these two cost up to $0.006. The template rounds the cap up to a cent ($0.01 here, $0.08 for 25 domains costing up to $0.075). Error rows have no result fee. Check the run before retrying a timeout.\n\n1. Set a private Header Auth credential on the webhook. Restrict access and rate-limit calls.\n2. In **Run Domain Lead Intelligence** use a separate Header Auth credential with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`.\n3. Select a private Slack channel and credential. To skip Slack, connect both branches directly to **Respond to Webhook** and remove the Slack node.\n\nApify gets the domains for live website and DNS checks. Contact extraction is off. Slack flags target technologies, DMARC review, mail DNS below 80 or AI readiness below 70. DNS scores are estimates. Missing DMARC on a subdomain can reflect an inherited policy. Check `ok` and each result’s `status` before using the output."
       },
       "id": "note-domain-setup",
       "name": "Setup & Usage Notes",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        220,
-        80
+        195,
+        -245
       ]
     },
     {
@@ -41,41 +41,94 @@
     },
     {
       "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reject invalid input before the paid step. Never forward the webhook payload.\nconst items = $input.all();\nconst body = items.length === 1 && items[0].json.body;\nif (!body || typeof body !== 'object' ||\n    Object.keys(body).some(k => !['domain', 'domains', 'targetTech'].includes(k)) ||\n    Object.hasOwn(body, 'domain') === Object.hasOwn(body, 'domains')) {\n  throw new Error('Supply a domain or a domains array and optional targetTech.');\n}\nconst entries = Object.hasOwn(body, 'domain') ? [body.domain] : body.domains;\nif (!Array.isArray(entries) || !entries.length || entries.length > 25) {\n  throw new Error('Supply 1 to 25 public domains. Split longer lists before sending.');\n}\nconst domains = [];\nfor (const entry of entries) {\n  const raw = typeof entry === 'string' ? entry.trim() : '';\n  const host = /^(?:https?:\\/\\/)?([a-z0-9.-]+)\\/?$/i.exec(raw)?.[1];\n  const domain = host?.toLowerCase().replace(/^www\\./, '').replace(/\\.$/, '');\n  if (!domain || domain.length > 253 || domain.startsWith('www.') ||\n      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain) ||\n      /\\.(?:localhost|local|internal|arpa|localdomain|intranet|corp|lan|test|invalid|example)$/.test(domain) ||\n      /(?:^|\\.)allbirds\\.com$/.test(domain)) {\n    throw new Error('Use allowed public hostnames or homepage URLs without paths, queries, fragments, ports or user details.');\n  }\n  if (!domains.includes(domain)) domains.push(domain);\n}\n\n// Return only canonical labels from the Actor's technology rules.\nconst labels = 'WordPress|Webflow|Shopify|Ghost|Wix|Squarespace|Drupal|Framer|Contentful|Sanity|Storyblok|Prismic|HubSpot CMS|Hugo|Jekyll|Eleventy|Next.js|Nuxt|Astro|Remix|SvelteKit|Gatsby|React|Vue.js|Angular|Tailwind CSS|Bootstrap|jQuery|Alpine.js|HTMX|Vite|Material UI|Chakra UI|Google Analytics 4|Google Tag Manager|Segment|PostHog|Mixpanel|Amplitude|Plausible|Fathom|HubSpot|Marketo|Pardot|Klaviyo|Mailchimp|Hotjar|FullStory|Microsoft Clarity|Heap|Sentry|Datadog RUM|LogRocket|LaunchDarkly|Optimizely|VWO|Customer.io|ActiveCampaign|Braze|RudderStack|Cookiebot|OneTrust|Meta Pixel|LinkedIn Insight Tag|TikTok Pixel|Google Ads|X Pixel|Reddit Pixel|Pinterest Tag|Snap Pixel|Microsoft Ads|Stripe|Paddle|Lemon Squeezy|Chargebee|Braintree|Adyen|PayPal|Recurly|Klarna|Square|Intercom|Zendesk|Drift|Crisp|Freshdesk|Front|Gorgias|Tawk.to|LiveChat|Help Scout|Plain|Pylon|Cloudflare|Fastly|Vercel|Netlify|AWS CloudFront|Akamai|Fly.io|Render|Heroku|GitHub Pages|Firebase Hosting|Google Cloud|BunnyCDN|WP Engine|Kinsta|DigitalOcean|AWS S3|Auth0|Clerk|Okta|WorkOS|Cloudflare Turnstile|Google reCAPTCHA|hCaptcha'.split('|');\nconst defaults = ['HubSpot', 'Shopify', 'Stripe', 'Klaviyo', 'Intercom', 'Segment'];\nconst targets = body.targetTech === undefined ? defaults : body.targetTech;\nif (!Array.isArray(targets)) throw new Error('Use an array of technology names.');\nconst targetTech = [];\nfor (const name of targets.length ? targets : defaults) {\n  const key = typeof name === 'string' ? name.trim().toLowerCase() : '';\n  const label = labels.find(t => t.toLowerCase() === key);\n  if (!label) throw new Error('Use technology names listed in Prepare domain audit.');\n  if (!targetTech.includes(label)) targetTech.push(label);\n}\nconst actorInput = {\n  domains, includeContacts: false, maxPagesPerDomain: 1, includeDnsAudit: true, includeAiReadiness: true,\n  companyResearch: false, hiringOnly: false, hiringIndexOnly: false, dnsOnly: false,\n};\nconst estimatedMaxUsd = (domains.length * 0.003).toFixed(3);\nconst maxTotalChargeUsd = (Math.ceil(domains.length * 3 / 10) / 100).toFixed(2);\nreturn [{ json: { actorInput, targetTech, estimatedMaxUsd, maxTotalChargeUsd } }];"
+      },
+      "id": "code-domain-prepare",
+      "name": "Prepare domain audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        515,
+        420
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
-        "url": "https://api.apify.com/v2/acts/danhper~domain-lead-intelligence/run-sync-get-dataset-items?timeout=120",
+        "url": "https://api.apify.com/v2/actors/danhper~domain-lead-intelligence/run-sync-get-dataset-items",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ domains: (Array.isArray($json.body?.domains) ? $json.body.domains : [$json.body?.domain]).filter(v => typeof v === 'string' && v.trim()).slice(0,25), maxPagesPerDomain: 1, includeDnsAudit: true, includeAiReadiness: true }) }}",
+        "jsonBody": "={{ JSON.stringify($json.actorInput) }}",
         "options": {
-          "timeout": 150000
+          "timeout": 150000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
         },
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeout",
+              "value": "120"
+            },
+            {
+              "name": "restartOnError",
+              "value": "false"
+            },
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "={{ $json.maxTotalChargeUsd }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "fields",
+              "value": "domain,mode,status,techNames,mailProvider,spfStatus,dmarcStatus,dmarcTesting,dns.deliverabilityScore,aiReadiness.score,aiReadiness.hasLlmsTxt"
+            }
+          ]
+        }
       },
       "id": "http-domain-apify",
       "name": "Run Domain Lead Intelligence",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        540,
+        780,
         420
       ],
       "credentials": {
         "httpHeaderAuth": {
           "name": "Apify bearer token"
         }
-      }
+      },
+      "retryOnFail": false
     },
     {
       "parameters": {
-        "jsCode": "// Score enriched B2B domains on DMARC/SPF deliverability posture, target tech stack, and AI/GEO readiness.\nconst webhookBody = $('Inbound Domains Webhook').first().json.body || {};\nconst defaultTargets = ['HubSpot', 'Salesforce', 'Shopify', 'Stripe', 'Klaviyo', 'Intercom', 'Segment'];\nconst targetTech = (Array.isArray(webhookBody.targetTech) && webhookBody.targetTech.length > 0\n  ? webhookBody.targetTech\n  : defaultTargets\n).map((t) => String(t).toLowerCase());\n\nconst records = $input.all().map((i) => i.json).filter((r) => r && r.domain);\nconst enrichedLeads = [];\nconst qualifiedAlerts = [];\n\nfor (const rec of records) {\n  const dmarcPolicy = rec.dns?.dmarc?.policy ?? null;\n  const spfStrictness = rec.dns?.spf?.strictness ?? 'none';\n  const deliverabilityScore = rec.dns?.deliverabilityScore ?? null;\n  const techNames = Array.isArray(rec.techStack?.names) ? rec.techStack.names : [];\n  const matchedTech = techNames.filter((name) => targetTech.includes(String(name).toLowerCase()));\n  const aiScore = rec.aiReadiness?.score ?? null;\n  const hasLlmsTxt = Boolean(rec.aiReadiness?.hasLlmsTxt);\n  const emails = Array.isArray(rec.contacts?.emails) ? rec.contacts.emails : [];\n\n  const signals = [];\n  if (!rec.dns?.dmarc?.present || dmarcPolicy === 'none') {\n    signals.push(`weak_dmarc:${dmarcPolicy ?? 'missing'}`);\n  }\n  if (typeof deliverabilityScore === 'number' && deliverabilityScore < 80) {\n    signals.push(`low_deliverability:${deliverabilityScore}/100`);\n  }\n  if (matchedTech.length > 0) {\n    signals.push(`tech_match:${matchedTech.join(',')}`);\n  }\n  if (typeof aiScore === 'number' && aiScore < 70) {\n    signals.push(`low_ai_readiness:${aiScore}/100`);\n  }\n\n  const lead = {\n    domain: rec.domain,\n    status: rec.status,\n    title: rec.company?.title ?? null,\n    emailProvider: rec.dns?.emailProvider ?? null,\n    dmarcPolicy: dmarcPolicy ?? 'missing',\n    spfStrictness,\n    deliverabilityScore,\n    aiReadinessScore: aiScore,\n    hasLlmsTxt,\n    techCount: techNames.length,\n    matchedTech,\n    publicEmails: emails.slice(0, 5),\n    linkedin: rec.contacts?.socials?.linkedin ?? null,\n    signals,\n    qualified: signals.length > 0,\n  };\n\n  enrichedLeads.push(lead);\n  if (lead.qualified) {\n    qualifiedAlerts.push(\n      `• *${lead.domain}* — Deliverability: *${lead.deliverabilityScore ?? 'N/A'}/100* (DMARC: \\`${lead.dmarcPolicy}\\`, MX: ${lead.emailProvider ?? 'unknown'}) | AI Score: *${lead.aiReadinessScore ?? 'N/A'}/100* | Tech: ${lead.matchedTech.length ? lead.matchedTech.join(', ') : 'none matched'} | Signals: \\`${lead.signals.join(', ')}\\``\n    );\n  }\n}\n\nconst slackText = [\n  `*B2B Domain Enrichment Complete (${qualifiedAlerts.length}/${enrichedLeads.length} qualified)*`,\n  '',\n  ...qualifiedAlerts.slice(0, 20),\n  '',\n  '_Powered by https://apify.com/danhper/domain-lead-intelligence ($3 / 1k domains) · Free single-domain audit: https://sitelens-ai.daniel-191.workers.dev_',\n].join('\\n');\n\nreturn [\n  {\n    json: {\n      enrichedCount: enrichedLeads.length,\n      qualifiedCount: qualifiedAlerts.length,\n      isQualifiedSignal: qualifiedAlerts.length > 0,\n      slackText,\n      leads: enrichedLeads,\n    },\n  },\n];"
+        "jsCode": "// Use requested hostnames and canonical labels only. Never relay raw response text.\nconst plan = $('Prepare domain audit').first().json;\nconst packets = $input.all();\nconst response = packets.length === 1 ? packets[0].json : {};\nconst records = response.statusCode >= 200 && response.statusCode < 300 && Array.isArray(response.body)\n  ? response.body : [];\nconst providers = 'Google Workspace|Microsoft 365|Proton|Fastmail|Zoho|Mimecast|Proofpoint|Cloudflare Email|AWS SES|Barracuda|Rackspace|Mailgun|SendGrid|Postmark|iCloud Mail|Yahoo Mail|GoDaddy|Namecheap|ImprovMX|Forward Email|Migadu|Yandex|OVHcloud|IONOS|Self-hosted/Other'.split('|');\nconst known = (value, choices) => choices.includes(value) ? value : null;\nconst score = x => Number.isInteger(x) && x >= 0 && x <= 100 ? x : null;\nconst alerts = [];\nconst leads = plan.actorInput.domains.map(domain => {\n  const rows = records.filter(r => r?.domain === domain);\n  const r = rows.length === 1 ? rows[0] : null;\n  if (r?.status !== 'ok' || r.mode !== 'standard') {\n    return { domain, status: 'error', qualified: false, signals: [] };\n  }\n  const dmarcPolicy = known(r.dmarcStatus, ['reject', 'quarantine', 'none', 'missing', 'multiple', 'review_policy']);\n  const spfStrictness = known(r.spfStatus, ['hardfail', 'softfail', 'neutral', 'pass']);\n  const deliverabilityScore = score(r.dns?.deliverabilityScore ?? r['dns.deliverabilityScore']);\n  const aiReadinessScore = score(r.aiReadiness?.score ?? r['aiReadiness.score']);\n  const llms = r.aiReadiness?.hasLlmsTxt ?? r['aiReadiness.hasLlmsTxt'];\n  const names = new Set(typeof r.techNames === 'string' && r.techNames ? r.techNames.split(' | ') : []);\n  const matchedTech = plan.targetTech.filter(label => names.has(label));\n  const signals = [];\n  const reasons = [];\n  if (['none', 'missing', 'multiple', 'review_policy'].includes(dmarcPolicy) || r.dmarcTesting === true) {\n    signals.push('review_dmarc:' + (r.dmarcTesting === true ? 'testing' : dmarcPolicy));\n    reasons.push('review DMARC');\n  }\n  if (deliverabilityScore !== null && deliverabilityScore < 80) {\n    signals.push('low_deliverability:' + deliverabilityScore + '/100');\n    reasons.push('mail DNS ' + deliverabilityScore + '/100');\n  }\n  if (matchedTech.length) {\n    signals.push('tech_match:' + matchedTech.join(','));\n    const extra = matchedTech.length > 3 ? ' +' + (matchedTech.length - 3) : '';\n    reasons.push('tech `' + matchedTech.slice(0, 3).join(', ') + '`' + extra);\n  }\n  if (aiReadinessScore !== null && aiReadinessScore < 70) {\n    signals.push('low_ai_readiness:' + aiReadinessScore + '/100');\n    reasons.push('AI readiness ' + aiReadinessScore + '/100');\n  }\n  if (signals.length) alerts.push('• `' + domain + '` — ' + reasons.join(' · '));\n  return {\n    domain, status: 'ok', emailProvider: known(r.mailProvider, providers),\n    dmarcPolicy, spfStrictness, deliverabilityScore, aiReadinessScore,\n    hasLlmsTxt: typeof llms === 'boolean' ? llms : null,\n    techCount: names.size, matchedTech, signals, qualified: signals.length > 0,\n  };\n});\nconst enrichedCount = leads.filter(r => r.status === 'ok').length;\nconst qualifiedCount = alerts.length;\nconst ok = enrichedCount === leads.length;\nlet slackText = 'Website audit · ' + enrichedCount + '/' + leads.length + ' succeeded · ' + qualifiedCount + ' flagged';\nlet shown = 0;\nfor (const alert of alerts) {\n  if (slackText.length + alert.length > 3800) break;\n  slackText += '\\n' + alert;\n  shown++;\n}\nif (shown < qualifiedCount) slackText += '\\nSee the webhook response for ' + (qualifiedCount - shown) + ' more.';\nreturn [{ json: { ok, enrichedCount, qualifiedCount, isQualifiedSignal: qualifiedCount > 0, slackText, leads } }];",
+        "mode": "runOnceForAllItems"
       },
       "id": "code-domain-signals",
       "name": "Filter DMARC & Tech Signals",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        800,
+        1040,
         420
       ]
     },
@@ -107,7 +160,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1060,
+        1300,
         420
       ]
     },
@@ -117,11 +170,13 @@
         "channelId": {
           "__rl": true,
           "mode": "name",
-          "value": "#outbound-signals"
+          "value": ""
         },
         "text": "={{ $json.slackText }}",
         "otherOptions": {
-          "unfurl_links": false
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "link_names": false
         }
       },
       "id": "slack-domain-signal",
@@ -129,7 +184,7 @@
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
       "position": [
-        1320,
+        1560,
         340
       ],
       "credentials": {
@@ -142,7 +197,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ ok: true, enrichedCount: $('Filter DMARC & Tech Signals').first().json.enrichedCount, qualifiedCount: $('Filter DMARC & Tech Signals').first().json.qualifiedCount, leads: $('Filter DMARC & Tech Signals').first().json.leads }) }}",
+        "responseBody": "={{ JSON.stringify({ ok: $('Filter DMARC & Tech Signals').first().json.ok, enrichedCount: $('Filter DMARC & Tech Signals').first().json.enrichedCount, qualifiedCount: $('Filter DMARC & Tech Signals').first().json.qualifiedCount, leads: $('Filter DMARC & Tech Signals').first().json.leads }) }}",
         "options": {
           "responseCode": 200
         }
@@ -152,13 +207,24 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        1580,
+        1820,
         420
       ]
     }
   ],
   "connections": {
     "Inbound Domains Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare domain audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare domain audit": {
       "main": [
         [
           {
@@ -223,7 +289,11 @@
   },
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
   },
   "pinData": {},
   "versionId": "2b0e9a10-2026-4d02-9a10-domain000001",

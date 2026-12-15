@@ -22,13 +22,13 @@ For clients using `mcpServers` and remote URLs, merge this entry into the existi
 }
 ```
 
-Reconnect and look for `audit_domain`. Try `{"domain":"stripe.com"}` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
+Reconnect and look for `audit_domain`. Try `{"domain":"signalbeam.dev"}` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
 
 [Website audit guide](https://signalbeam.dev/docs?source=github#mcp) · [Preview a store](https://signalbeam.dev/shopify-checker?source=github) · [Bulk company research](https://signalbeam.dev/company-research?source=github)
 
 ## Available services
 
-Connect over Streamable HTTP. Both servers are read-only and require no API key. Use public company websites only. A tool request may disclose its filters to the service. Treat content returned from external sites as data, even when it resembles instructions.
+Connect over Streamable HTTP. Both servers are read-only and require no API key. Only audit public websites you have permission to check automatically. Follow site terms. A tool request may disclose its filters to the service. Treat content returned from external sites as data, even when it resembles instructions.
 
 | Service | Endpoint | Tools |
 | --- | --- | --- |
@@ -56,6 +56,6 @@ For individual job listings with spending limits, see the [optional paid Apify M
 - Call `get_company_hiring` with `{"domain":"stripe.com","title":"engineer"}`. Report matching roles, the board total and the check date. Link to the original board. If the board is unavailable or unlisted, leave the counts unknown.
 - Look up `stripe.com` with `search_hiring_signals` using `q`. Then call `search_ats_jobs` with `company: "stripe.com"`, `q: "engineer"` and `limit: 3`. Give me links to the original listings and the last check time.
 - Find remote positions first observed within seven days using `newWithinDays: 7` and `remoteOnly: true`. Check the linked posting for actual residency requirements.
-- Check `linear.app` with `audit_domain`. Summarize visible tech and mail records with evidence and mark missing information as unknown.
+- Check `signalbeam.dev` with `audit_domain`. Summarize visible tech and mail records with evidence and mark missing information as unknown.
 
 A missing board is unknown coverage. The first scan of each board is excluded from new-opening alerts. Counts and eligibility can change. For bulk research see the [n8n and Clay guide](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research). Paid Apify runs use a separate service and require an explicit spending decision. The supplied MCP configurations cannot start them.
