@@ -10,6 +10,8 @@ Track the price and availability of **each size and color** on a public Shopify 
 
 [Shopify Variant Watch](skills/shopify-variant-watch/SKILL.md) is a free agent skill that works offline. Give it two dated JSON exports and optionally a list of exact store and variant IDs. It reports price changes, restocks and sold-out variants. Missing observations get their own status. It never contacts stores or starts a paid run.
 
+You can also [download the standalone ZIP](https://signalbeam.dev/.well-known/agent-skills/shopify-variant-watch.zip). See the MIT terms for the [comparison skill](skills/shopify-variant-watch/LICENSE) and the [monitor](shopify-price-stock-monitor/LICENSE).
+
 From this repository’s root, try the fictional sample with Node.js 22 or newer.
 
 ```sh
