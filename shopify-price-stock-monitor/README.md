@@ -2,6 +2,10 @@
 
 Compare prices and stock by variant on public Shopify catalogs you have permission to monitor. The Node.js 22+ CLI and GitHub Actions template use Shopify Store Intelligence in catalog-only mode. Complete catalog checks can also detect product additions and removals. [Shopify Store Intelligence](https://apify.com/danhper/shopify-store-intelligence)
 
+## Check popular sizes before a promotion
+
+[Use the browser checker](https://signalbeam.dev/shopify-size-availability?source=github) or [try the local example](examples/size-coverage/). Compare colors and sizes in a Google Shopping feed, optionally with a Shopify snapshot. Export a review CSV or a proposed custom label file without uploading anything.
+
 ## Try it offline
 
 Run from the folder containing `src/monitor.mjs`.

@@ -6,6 +6,12 @@ Track the price and availability of **each size and color** on a public Shopify 
 
 **Want to check a storefront first?** [Connect the free SiteLens MCP server](mcp/README.md#connect-sitelens) and ask `audit_domain` for visible Shopify markers, key pages and email DNS. The repository includes client setup examples. SiteLens runs at `https://signalbeam.dev/mcp` and needs no API key.
 
+## Check a Google Shopping feed by size
+
+[Try the size checker](https://signalbeam.dev/shopify-size-availability?source=github) to find styles that still have stock but lack the sizes shoppers buy most. Compare a feed with an optional raw Shopify snapshot, review missing variants and download a CSV. All processing stays in your browser.
+
+The [offline example](shopify-price-stock-monitor/examples/size-coverage/) runs the same analysis with Node.js and a fictional feed. No API key or paid run is needed.
+
 ## Compare two exports without a token
 
 [Try an example in your browser](https://signalbeam.dev/shopify-variant-watch?source=github). Select **Try the sample** to see an olive shirt come back in stock at a lower price. To use your own data, choose two JSON exports for the same store, market and collection. Filter by a product link with a variant ID or a pair like `demo.example,31`. Download the changes as a CSV or JSON report. Files and watchlists stay on your device.

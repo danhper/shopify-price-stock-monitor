@@ -1,0 +1,45 @@
+[
+  {
+    "recordType": "product",
+    "storeDomain": "demo.example",
+    "productId": 101,
+    "handle": "studio-tee",
+    "title": "Studio tee",
+    "productTitle": "Studio tee",
+    "url": "https://demo.example/products/studio-tee",
+    "currency": "USD",
+    "scrapedAt": "2026-12-15T01:15:00.000Z",
+    "variantCount": 10,
+    "variants": [
+      { "id": 31, "title": "Olive / S", "sku": "STUDIO-OLIVE-S", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 },
+      { "id": 32, "title": "Olive / M", "sku": "STUDIO-OLIVE-M", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 },
+      { "id": 33, "title": "Olive / L", "sku": "STUDIO-OLIVE-L", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 },
+      { "id": 34, "title": "Olive / XL", "sku": "STUDIO-OLIVE-XL", "price": 24, "available": true, "compareAtPrice": null, "grams": 170 },
+      { "id": 35, "title": "Ink / S", "sku": "STUDIO-INK-S", "price": 24, "available": true, "compareAtPrice": null, "grams": 170 },
+      { "id": 36, "title": "Ink / M", "sku": "STUDIO-INK-M", "price": 24, "available": true, "compareAtPrice": null, "grams": 170 },
+      { "id": 37, "title": "Ink / L", "sku": "STUDIO-INK-L", "price": 24, "available": true, "compareAtPrice": null, "grams": 170 },
+      { "id": 38, "title": "Clay / S", "sku": "STUDIO-CLAY-S", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 },
+      { "id": 39, "title": "Clay / M", "sku": "STUDIO-CLAY-M", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 },
+      { "id": 40, "title": "Clay / L", "sku": "STUDIO-CLAY-L", "price": 24, "available": false, "compareAtPrice": null, "grams": 170 }
+    ]
+  },
+  {
+    "recordType": "product",
+    "storeDomain": "demo.example",
+    "productId": 102,
+    "handle": "trail-hoodie",
+    "title": "Trail hoodie",
+    "productTitle": "Trail hoodie",
+    "url": "https://demo.example/products/trail-hoodie",
+    "currency": "USD",
+    "scrapedAt": "2026-12-15T01:15:00.000Z",
+    "variantCount": 5,
+    "variants": [
+      { "id": 41, "title": "Pine / S", "sku": "TRAIL-PINE-S", "price": 65, "available": true, "compareAtPrice": null, "grams": 380 },
+      { "id": 43, "title": "Pine / L", "sku": "TRAIL-PINE-L", "price": 65, "available": true, "compareAtPrice": null, "grams": 380 },
+      { "id": 44, "title": "Marine / S", "sku": "TRAIL-MARINE-S", "price": 65, "available": true, "compareAtPrice": null, "grams": 380 },
+      { "id": 45, "title": "Marine / M", "sku": "TRAIL-MARINE-M", "price": 65, "available": false, "compareAtPrice": null, "grams": 380 },
+      { "id": 46, "title": "Marine / L", "sku": "TRAIL-MARINE-L", "price": 65, "available": true, "compareAtPrice": null, "grams": 380 }
+    ]
+  }
+]
