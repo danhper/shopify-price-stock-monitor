@@ -29,6 +29,17 @@ node scripts/compare.mjs assets/before.json assets/after.json --watch assets/wat
 
 For an agent, install the [skill directory](skills/shopify-variant-watch) or copy it into your client’s skills folder. Try asking “Which variants dropped in price and came back in stock? Show me the ones the second export missed.”
 
+### Install in Gemini CLI
+
+```sh
+gemini extensions install https://github.com/danhper/shopify-price-stock-monitor
+gemini skills list
+```
+
+Restart an open session and look for `shopify-variant-watch`. Try “Use shopify-variant-watch on its bundled before, after and watch files. Which variant came back in stock? Which entries need review?” The comparison script uses Node.js 22 or newer. It reads local files and prints JSON. The extension registers no remote tools and needs no Apify credentials.
+
+To remove the extension, run `gemini extensions uninstall shopify-variant-watch`.
+
 ## Try the monitor offline
 
 Use Node.js 22 or newer. No dependencies, tokens, network access or spending for these two commands.

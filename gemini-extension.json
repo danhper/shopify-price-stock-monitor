@@ -1,0 +1,5 @@
+{
+  "name": "shopify-variant-watch",
+  "version": "1.0.0",
+  "description": "Compare Shopify catalog files by exact variant ID. Find price drops, restocks, sold-out sizes and missing rows with a local Node.js script."
+}
