@@ -3,9 +3,9 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## ATS Hiring Signals Alerts\n\n**Actor:** `danhper/ats-remote-jobs-engine` (**$2.00 / 1,000 jobs**)\n**Free board directory:** https://hiring.signalbeam.dev/?utm_source=n8n\n\n### Setup\n1. Select a Header Auth credential in the HTTP Request node. Set the header name to `Authorization` and value to `Bearer YOUR_APIFY_TOKEN`.\n2. Edit `companyBoards` (Greenhouse, Lever, Ashby, SmartRecruiters) in **Run ATS & Remote Jobs Engine**.\n3. Customize `TARGET_KEYWORDS` and `MIN_SALARY_USD` in **Filter Keywords, Salary & Deduplicate**.\n4. Connect your Slack credential in **Post Hiring Signals to Slack**.",
-        "height": 250,
-        "width": 440
+        "content": "## Daily hiring alerts\n\n1. In **Run ATS & Remote Jobs Engine**, choose Header Auth with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`. Keep the workflow inactive during setup.\n2. Leave **Prepare hiring search** in `demo` mode. Apify returns two fictional engineers at `careers.example` with zero job charges and no employer requests. Inspect **Filter Keywords, Salary & Deduplicate** for the preview. It skips Slack and alert history.\n3. To opt in, choose a private Slack channel and credential, then change `mode` to `'index'`. Check the daily 09:00 schedule and time zone before publishing. Manual paid tests can also post to Slack.\n\n**Paid index search** uses saved postings only. Choose bare domains and whole title words or phrases. Set `minSalaryUsd` to a yearly floor such as 150000 to exclude jobs with a lower or unknown minimum. Pay is estimated. Review the original posting.\n\nUp to two jobs per employer and five total at $0.002 each, capped at $0.01 per run. n8n sends the last 5,000 alerted IDs before billing. Only successful triggered runs save this history. An optional `watchlistName` also remembers deliveries on Apify, even if Slack fails. Checks can return older matches. Repeat runs can charge again. Check Apify Runs before retrying.",
+        "height": 590,
+        "width": 690
       },
       "id": "note-ats-setup",
       "name": "Setup & Usage Notes",
@@ -13,7 +13,7 @@
       "typeVersion": 1,
       "position": [
         220,
-        80
+        -250
       ]
     },
     {
@@ -38,41 +38,93 @@
     },
     {
       "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Change only mode to 'index' to opt in to paid runs. The other settings apply only in index mode.\nconst options = {\n  mode: 'demo',\n  companyDomains: ['stripe.com', 'linear.app', 'anthropic.com'],\n  titleKeywords: ['engineer'],\n  minSalaryUsd: null,\n  watchlistName: '',\n  maxJobsPerCompany: 2,\n  maxJobs: 5,\n};\n\nif ($input.all().length !== 1) throw new Error('Expected one trigger.');\nif (options.mode === 'demo') {\n  const actorInput = {\n    searchIndex: false, companyBoards: [], liveCompanyDomains: ['careers.example'],\n    titleKeywords: ['engineer'], maxJobsPerCompany: 2, maxJobs: 2,\n  };\n  return [{ json: { demo: true, actorInput } }];\n}\n\nconst { mode, companyDomains, titleKeywords, minSalaryUsd, watchlistName, maxJobsPerCompany, maxJobs } = options;\nif (mode !== 'index' || Object.keys(options).some(key =>\n    !['mode', 'companyDomains', 'titleKeywords', 'minSalaryUsd', 'watchlistName', 'maxJobsPerCompany', 'maxJobs'].includes(key))) {\n  throw new Error('Check the settings. Choose demo or index.');\n}\nif (!Number.isInteger(maxJobs) || maxJobs < 1 || maxJobs > 5 ||\n    !Number.isInteger(maxJobsPerCompany) || maxJobsPerCompany < 1 || maxJobsPerCompany > maxJobs) {\n  throw new Error('Choose 1 to 5 jobs and a per-company limit within that total.');\n}\nif (!Array.isArray(companyDomains) || !companyDomains.length || companyDomains.length > 500) {\n  throw new Error('Choose 1 to 500 bare employer domains.');\n}\nconst domains = new Set();\nfor (const input of companyDomains) {\n  const domain = typeof input === 'string' ? input.trim().toLowerCase().replace(/^www\\./, '') : '';\n  if (domain.length > 253 || domain.startsWith('www.') || domain.endsWith('.example') ||\n      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) {\n    throw new Error('Use bare employer domains from the hiring index.');\n  }\n  domains.add(domain);\n}\nif (!Array.isArray(titleKeywords) || !titleKeywords.length || titleKeywords.length > 100 ||\n    titleKeywords.some(t => typeof t !== 'string' || !t.trim() || t.length > 128)) {\n  throw new Error('Choose 1 to 100 title words or phrases of up to 128 characters.');\n}\nif (minSalaryUsd !== null && (!Number.isSafeInteger(minSalaryUsd) || minSalaryUsd < 1000)) {\n  throw new Error('Use null or an annual USD floor of at least 1000.');\n}\nif (watchlistName !== '' && (typeof watchlistName !== 'string' || watchlistName.length > 40 ||\n    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(watchlistName))) {\n  throw new Error('Use an empty string or 1 to 40 lowercase letters and digits with single separating hyphens.');\n}\n\n// Carry forward only the last 5,000 alerted job IDs. Never silently reset damaged history.\nconst history = $getWorkflowStaticData('global').seenJobIds;\nconst excludeJobIds = history === undefined ? [] : history;\nif (!Array.isArray(excludeJobIds) || excludeJobIds.length > 5000 || excludeJobIds.some(id =>\n    typeof id !== 'string' || !/^(greenhouse|lever|ashby|smartrecruiters)_[0-9a-f]{16}$/.test(id))) {\n  throw new Error('Check saved job IDs before starting another paid search.');\n}\nconst actorInput = {\n  searchIndex: true, companyBoards: [], companyDomains: [...domains], maxJobsPerCompany, maxJobs,\n  titleKeywords: titleKeywords.map(t => t.trim()), salaryMatch: 'floor', excludeJobIds,\n};\nif (minSalaryUsd !== null) actorInput.minSalaryUsd = minSalaryUsd;\nif (watchlistName) actorInput.watchlistName = watchlistName;\nreturn [{ json: { demo: false, actorInput } }];"
+      },
+      "id": "code-ats-prepare",
+      "name": "Prepare hiring search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        400
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
-        "url": "https://api.apify.com/v2/acts/danhper~ats-remote-jobs-engine/run-sync-get-dataset-items?timeout=120",
+        "url": "https://api.apify.com/v2/actors/danhper~ats-remote-jobs-engine/run-sync-get-dataset-items",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\n  \"companyBoards\": [\n    \"ashby:linear\",\n    \"greenhouse:stripe\",\n    \"greenhouse:anthropic\",\n    \"greenhouse:cloudflare\"\n  ],\n  \"remoteBoards\": [],\n  \"postedWithinDays\": 2,\n  \"maxJobs\": 100,\n  \"includeFullDescription\": false\n}",
+        "jsonBody": "={{ JSON.stringify($json.actorInput) }}",
         "options": {
-          "timeout": 150000
+          "timeout": 150000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
         },
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeout",
+              "value": "120"
+            },
+            {
+              "name": "restartOnError",
+              "value": "false"
+            },
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "0.01"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "fields",
+              "value": "id,externalId,indexId,source,sourceType,sourceBoard,synthetic,domain,title,location,url,salaryMinUsd,salaryMaxUsd"
+            }
+          ]
+        }
       },
       "id": "http-ats-apify",
       "name": "Run ATS & Remote Jobs Engine",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        520,
+        780,
         400
       ],
       "credentials": {
         "httpHeaderAuth": {
           "name": "Apify bearer token"
         }
-      }
+      },
+      "retryOnFail": false
     },
     {
       "parameters": {
-        "jsCode": "// Filter ATS jobs by target keywords and optional minimum USD salary, deduplicating previously alerted job IDs.\nconst TARGET_KEYWORDS = ['ai', 'llm', 'rust', 'kubernetes', 'snowflake', 'staff', 'principal', 'security', 'enterprise ae'];\nconst MIN_SALARY_USD = 0; // e.g., set to 160000 to only alert on roles publishing >= $160k USD\n\nconst staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.seenJobIds)) staticData.seenJobIds = [];\nconst seenSet = new Set(staticData.seenJobIds);\n\nconst jobs = $input.all().map((i) => i.json).filter((j) => j && j.id && j.title);\nconst matched = [];\n\nfor (const job of jobs) {\n  if (seenSet.has(job.id)) continue;\n\n  const haystack = [\n    job.title,\n    job.company,\n    job.department,\n    job.location,\n    ...(Array.isArray(job.skills) ? job.skills : []),\n    ...(Array.isArray(job.tags) ? job.tags : []),\n    job.summary,\n  ]\n    .filter(Boolean)\n    .join(' ')\n    .toLowerCase();\n\n  const keywordHits = TARGET_KEYWORDS.filter((kw) => haystack.includes(kw.toLowerCase()));\n  if (TARGET_KEYWORDS.length > 0 && keywordHits.length === 0) continue;\n\n  const salaryTop = job.salaryMaxUsd ?? job.salaryMinUsd ?? null;\n  if (MIN_SALARY_USD > 0 && (!salaryTop || salaryTop < MIN_SALARY_USD)) continue;\n\n  matched.push({ ...job, keywordHits });\n  seenSet.add(job.id);\n}\n\n// Keep bounded history of the most recent 5,000 alerted job IDs\nstaticData.seenJobIds = Array.from(seenSet).slice(-5000);\n\nconst lines = [\n  `*Daily ATS Hiring Signals (${matched.length} new matching roles)*`,\n  '',\n];\n\nfor (const job of matched.slice(0, 20)) {\n  const salaryStr =\n    job.salaryMinUsd && job.salaryMaxUsd\n      ? `$${Math.round(job.salaryMinUsd / 1000)}k–$${Math.round(job.salaryMaxUsd / 1000)}k USD`\n      : job.salaryMinUsd\n        ? `$${Math.round(job.salaryMinUsd / 1000)}k+ USD`\n        : 'Salary unlisted';\n  const link = job.applyUrl || job.url;\n  lines.push(\n    `• *${job.company}* — <${link}|${job.title}> (${job.location || 'Unspecified'} · \\`${job.remoteScope || 'unknown'}\\` · ${salaryStr} · _${job.source}_) [hits: \\`${job.keywordHits.join(', ')}\\`]`\n  );\n}\n\nif (matched.length > 20) {\n  lines.push(`_…and ${matched.length - 20} more roles_`);\n}\n\nlines.push('', '_Powered by https://apify.com/danhper/ats-remote-jobs-engine ($2 / 1k jobs) · Zero-slug index: https://hiring-signals.daniel-191.workers.dev_');\n\nreturn [\n  {\n    json: {\n      hasMatches: matched.length > 0,\n      matchCount: matched.length,\n      slackText: lines.join('\\n'),\n      jobs: matched,\n    },\n  },\n];"
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Validate the complete response before touching alert history. Never echo raw error bodies.\nconst { demo, actorInput: search } = $('Prepare hiring search').first().json;\nconst packets = $input.all();\nconst response = packets.length === 1 && packets[0].json;\nfunction reject() {\n  throw new Error('Unexpected job results. Inspect the dataset and charges in Apify before trying again.');\n}\nif (![200, 201].includes(response?.statusCode) || !Array.isArray(response.body) ||\n    !Number.isInteger(search.maxJobs) || search.maxJobs < 1 || search.maxJobs > 5 ||\n    response.body.length > search.maxJobs) reject();\nconst rows = response.body;\n\nif (demo === true) {\n  const preview = [\n    { title: 'Platform Engineer', location: 'London, United Kingdom' },\n    { title: 'Senior Data Engineer', location: 'Remote - United States' },\n  ];\n  if (rows.length !== preview.length || rows.some((r, i) => r?.synthetic !== true || r.source !== 'sample' ||\n      r.sourceType !== 'sample' || r.domain !== 'careers.example' || r.title !== preview[i].title ||\n      r.location !== preview[i].location)) reject();\n  return [{ json: { demo: true, preview, hasMatches: false, matchCount: 0, slackText: '' } }];\n}\nif (demo !== false || search.searchIndex !== true || !search.companyDomains?.length ||\n    !Number.isInteger(search.maxJobsPerCompany) || search.maxJobsPerCompany < 1 ||\n    search.maxJobsPerCompany > search.maxJobs || search.salaryMatch !== 'floor') reject();\n\n// Use the Actor's literal, Unicode-aware title matching and the bottom of a salary range.\nconst terms = search.titleKeywords.map(term => {\n  const escaped = term.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\s+/g, '\\\\s+');\n  return new RegExp('(?<![\\\\p{L}\\\\p{N}])' + escaped + '(?![\\\\p{L}\\\\p{N}])', 'iu');\n});\nfunction label(value, length) {\n  return value.replace(/\\b(?:[a-z]+:\\/\\/|www\\.)\\S+/gi, ' ')\n    .replace(/[^\\p{L}\\p{N}\\p{M}()+,'/-]+/gu, ' ').trim().slice(0, length).replace(/[\\uD800-\\uDBFF]$/, '');\n}\nfunction pay(low, high) {\n  const amount = n => n === null || (Number.isSafeInteger(n) && n > 0);\n  if (!amount(low) || !amount(high) || (low !== null && high !== null && low > high) ||\n      (search.minSalaryUsd !== undefined && (low === null || low < search.minSalaryUsd))) reject();\n  const usd = n => '$' + n.toLocaleString('en-US');\n  if (low === null && high === null) return 'Pay unknown';\n  const range = low === null ? 'up to ' + usd(high) : high === null ? 'from ' + usd(low)\n    : low === high ? usd(low) : usd(low) + '–' + usd(high);\n  return 'Est. ' + range + ' USD/year';\n}\nfunction posting(r, slug) {\n  // Only exact HTTPS posting paths can become Slack links. Custom sites stay in Apify.\n  const paths = [];\n  const id = r.externalId;\n  if (r.source === 'greenhouse' && /^\\d{1,18}$/.test(id)) {\n    for (const host of ['job-boards.greenhouse.io', 'boards.greenhouse.io']) {\n      paths.push('https://' + host + '/' + slug + '/jobs/' + id);\n    }\n    if (slug === 'stripe' && r.domain === 'stripe.com') paths.push('https://stripe.com/jobs/search?gh_jid=' + id);\n  }\n  if (/^[a-z0-9][a-z0-9-]{0,79}$/i.test(id)) {\n    if (r.source === 'ashby') paths.push('https://jobs.ashbyhq.com/' + slug + '/' + id);\n    if (r.source === 'lever') paths.push('https://jobs.lever.co/' + slug + '/' + id);\n  }\n  return paths.includes(r.url) ? '<' + r.url + '|Posting>' : 'See Apify ID `' + r.id + '`';\n}\n\nconst ids = new Set(search.excludeJobIds);\nconst counts = new Map();\nconst indexIds = new Set();\nconst urls = new Set();\nconst lines = ['Hiring alerts · ' + rows.length + ' matching jobs'];\nconst text = (v, max) => typeof v === 'string' && v.length <= max && v.trim();\nfor (const r of rows) {\n  const board = text(r?.sourceBoard, 160) && /^(ashby|greenhouse|lever):([a-z0-9][a-z0-9._-]{0,127})$/i.exec(r.sourceBoard);\n  if (!board || board[2].includes('..') || r.source !== board[1] || r.sourceType !== 'ats' || r.synthetic != null ||\n      !search.companyDomains.includes(r.domain) || !text(r.externalId, 160) || r.indexId !== r.sourceBoard + ':' + r.externalId ||\n      !text(r.id, 40) || !/^(ashby|greenhouse|lever)_[0-9a-f]{16}$/.test(r.id) || !r.id.startsWith(r.source + '_') ||\n      ids.has(r.id) || !text(r.title, 1024) || !terms.some(term => term.test(r.title)) ||\n      !text(r.location, 2048) || !text(r.url, 4096) || indexIds.has(r.indexId) || urls.has(r.url) ||\n      !/^https?:\\/\\/(?:[a-z0-9-]+\\.)+[a-z]{2,63}\\/[^\\s<>\"|`\\\\]+$/i.test(r.url)) reject();\n  const n = (counts.get(r.domain) ?? 0) + 1;\n  if (n > search.maxJobsPerCompany) reject();\n  counts.set(r.domain, n);\n  ids.add(r.id);\n  indexIds.add(r.indexId);\n  urls.add(r.url);\n  const title = label(r.title, 80);\n  if (!title) reject();\n  const location = label(r.location, 45) || 'Unspecified';\n  lines.push('• `' + r.domain + '` · `' + title + '` · `' + location + '` · ' +\n    pay(r.salaryMinUsd, r.salaryMaxUsd) + ' · ' + posting(r, board[2]));\n}\nconst slackText = rows.length ? lines.join('\\n') : '';\nif (slackText.length > 3900) reject();\nif (rows.length) $getWorkflowStaticData('global').seenJobIds = [...ids].slice(-5000);\nreturn [{ json: { demo: false, hasMatches: rows.length > 0, matchCount: rows.length, slackText } }];"
       },
       "id": "code-ats-filter",
       "name": "Filter Keywords, Salary & Deduplicate",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        780,
+        1040,
         400
       ]
     },
@@ -104,7 +156,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1040,
+        1300,
         400
       ]
     },
@@ -114,11 +166,13 @@
         "channelId": {
           "__rl": true,
           "mode": "name",
-          "value": "#hiring-signals"
+          "value": ""
         },
         "text": "={{ $json.slackText }}",
         "otherOptions": {
-          "unfurl_links": false
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "link_names": false
         }
       },
       "id": "slack-ats-alert",
@@ -126,7 +180,7 @@
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
       "position": [
-        1300,
+        1560,
         380
       ],
       "credentials": {
@@ -134,11 +188,23 @@
           "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",
           "name": "Slack Account"
         }
-      }
+      },
+      "retryOnFail": false
     }
   ],
   "connections": {
     "Daily Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare hiring search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare hiring search": {
       "main": [
         [
           {
@@ -186,10 +252,13 @@
   },
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
   },
   "pinData": {},
-  "versionId": "3c0e9a10-2026-4d03-9a10-atsjobs000001",
   "meta": {
     "templateCredsSetupCompleted": false
   },

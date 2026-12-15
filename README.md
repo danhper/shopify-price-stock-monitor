@@ -82,6 +82,20 @@ To test the alert rules offline, run `node --test shopify-price-stock-monitor/te
 
 The workflow matches store, product ID and variant ID in consecutive samples. Price alerts require a change of at least 0.01 in the same known currency. Stock alerts require two explicit availability values. A gap breaks the comparison. “First seen” means the product was absent from the last 500 remembered IDs. The template compares up to 500 products per store. A capped sample can include older products. Use the CLI for larger catalogs or removal checks.
 
+### Hiring alerts in n8n
+
+1. Import [Daily ATS Hiring Signals & Salary Alerts](n8n/ats-hiring-signals-alerts.json) and keep it inactive. In **Run ATS & Remote Jobs Engine**, select a Header Auth credential with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`.
+2. Leave **Prepare hiring search** in `demo` mode. The [Jobs Actor](https://apify.com/danhper/ats-remote-jobs-engine) returns a fictional Platform Engineer in London and a Senior Data Engineer in the US from `careers.example`. Run only through **Filter Keywords, Salary & Deduplicate** to inspect the preview before setting up Slack. This calls Apify with zero job charges, skips employer requests and leaves Slack and alert history untouched.
+3. For **paid alerts**, configure a private Slack channel and credential. Change `mode: 'demo'` to `mode: 'index'` in **Prepare hiring search**. The example searches indexed listings at `stripe.com`, `linear.app` and `anthropic.com` for the title word `engineer`. It makes no live employer checks. Review the daily 09:00 trigger and workflow time zone before publishing.
+
+**At most $0.01 per run** for five saved jobs at $0.002 each, up to two per employer. Thirty such runs cost up to $0.30. Keep both job limits and the [Apify spending cap](https://docs.apify.com/api/v2/actor-run-sync-get-dataset-items-post) of `maxTotalChargeUsd=0.01`. A manual index test can charge and send Slack alerts. Automatic retries are off. Check Apify Runs before retrying a timeout or failed alert.
+
+Edit `companyDomains` and `titleKeywords` in the same node. Any whole title word or phrase can match, ignoring case. Set `minSalaryUsd` to `150000` to require an estimated annual minimum of $150,000. A $130,000–$180,000 range and jobs missing a minimum both fail that filter. Leave it at `null` to include unknown pay. The Actor applies these filters and excluded IDs before charging. Alerts link to recognized posting paths. Review other links by job ID in Apify.
+
+[n8n saves](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/) the last 5,000 alerted IDs after successful triggered runs. Manual tests, failed runs, lost history or expired IDs can lead to repeat charges. Unseen matches can include older postings. To also skip jobs already delivered on Apify, set `watchlistName` to a unique non-sensitive name such as `team-engineering` before the first paid run and reuse it. The named Apify queue retains up to 10,000 IDs across filters and stops when full. It records delivery even if Slack fails. Check the Apify dataset for missed alerts. Renaming or deleting the queue can repeat charges.
+
+Test the sample offline with `node --test n8n/ats-hiring-signals-alerts.test.mjs` from the repository root. No credentials are needed.
+
 ### Other tools
 
-The [Hiring Signals](https://hiring.signalbeam.dev/?utm_source=github) and [SiteLens](https://signalbeam.dev/?utm_source=github) endpoints work without sign-up. Try the [MCP setup guide](mcp/README.md), [hiring alerts](n8n/ats-hiring-signals-alerts.json) or [authenticated domain enrichment workflow](n8n/b2b-domain-enrichment-pipeline.json). The n8n examples use paid Apify products. Configure credentials and limits before publishing them.
+The [Hiring Signals](https://hiring.signalbeam.dev/?utm_source=github) and [SiteLens](https://signalbeam.dev/?utm_source=github) endpoints work without sign-up. Try the [MCP setup guide](mcp/README.md), [hiring alert setup](#hiring-alerts-in-n8n) or [authenticated domain enrichment workflow](n8n/b2b-domain-enrichment-pipeline.json). The n8n examples use paid Apify products. Configure credentials and limits before publishing them.
