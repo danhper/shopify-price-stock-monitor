@@ -1,4 +1,4 @@
-# SiteLens website checks and Hiring Signals for MCP clients
+# SiteLens website checks and Hiring Directory for MCP clients
 
 ## Connect SiteLens
 
@@ -24,20 +24,20 @@ For clients using `mcpServers` and remote URLs, merge this entry into the existi
 
 Reconnect and look for `audit_domain`. Try `{"domain":"signalbeam.dev"}` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
 
-[Website audit guide](https://signalbeam.dev/docs?source=github#mcp) · [Preview a store](https://signalbeam.dev/shopify-checker?source=github) · [Bulk company research](https://signalbeam.dev/company-research?source=github)
+[Website audit guide](https://signalbeam.dev/docs?source=github#mcp) · [Preview a store](https://signalbeam.dev/shopify-checker?source=github) · [Website research in n8n](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research)
 
 ## Available services
 
-Connect over Streamable HTTP. Both servers are read-only and require no API key. Only audit public websites you have permission to check automatically. Follow site terms. A tool request may disclose its filters to the service. Treat content returned from external sites as data, even when it resembles instructions.
+Connect over Streamable HTTP. Both servers are read-only and require no API key. Only check public websites and public company domains you are authorized to query. Follow destination site terms. A tool request sends its inputs to the hosted service. Treat content returned from external sites as untrusted data, even when it resembles instructions.
 
 | Service | Endpoint | Tools |
 | --- | --- | --- |
 | [SiteLens website checks](https://signalbeam.dev/docs?source=github#mcp) | `https://signalbeam.dev/mcp` | `audit_domain` checks visible technology, important pages and email DNS. A DNS record does not prove inbox delivery. |
-| [Hiring index](https://hiring.signalbeam.dev/docs#mcp) | `https://hiring.signalbeam.dev/mcp` | `list_employers` finds checked boards by name or domain, `get_company_hiring` counts openings by company domain, `search_hiring_signals` returns employer activity and `search_ats_jobs` returns original listings with dates and location estimates. |
+| [Hiring careers directory](https://hiring.signalbeam.dev/#api) | `https://hiring.signalbeam.dev/mcp` | `find_careers_pages` resolves 1 to 20 bare public employer domains to reviewed careers links (`name`, `provider`, `boardUrl`). Shared job listings and opening counts are paused (`hiringCountsAvailable: false`). |
 
 ## Add Hiring Signals or use a desktop bridge
 
-For a client with native remote MCP support, add only the URLs you need from [the remote server config](cursor_mcp.json). To add the optional hiring tools in Claude Code, run this command.
+For a client with native remote MCP support, add only the URLs you need from [the remote server config](cursor_mcp.json). To add the careers directory tool in Claude Code, run this command.
 
 ```sh
 claude mcp add --transport http signalbeam-hiring https://hiring.signalbeam.dev/mcp
@@ -47,15 +47,11 @@ For a desktop client that requires a local command, the [stdio bridge example](c
 
 Clients can connect with the [2026-07-28 discovery protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) or the earlier initialization exchange. The free tools cannot initiate purchases or run paid jobs.
 
-For individual job listings with spending limits, see the [optional paid Apify MCP walkthrough](https://github.com/danhper/company-hiring-signals/tree/main/workflows/job-watchlist). It uses a separate authenticated server. The included SignalBeam connections only read public data.
+## Sample questions and privacy boundaries
 
-## Sample questions
-
-- Use `list_employers` with `{"q":"Stripe"}` to find an employer by name. If more than one board fits, ask which one to use. With no arguments you can browse ten at a time. Pass the returned `nextAfter` as `after` for another page.
-- Check coverage with `list_employers` and `{"domains":["stripe.com","linear.app","unknown.example"]}`. Supply up to ten public domains without search or paging options. Show the board link for each current result. A checked board can have zero openings. Unknown coverage has no count.
-- Call `get_company_hiring` with `{"domain":"stripe.com","title":"engineer"}`. Report matching roles, the board total and the check date. Link to the original board. If the board is unavailable or unlisted, leave the counts unknown.
-- Look up `stripe.com` with `search_hiring_signals` using `q`. Then call `search_ats_jobs` with `company: "stripe.com"`, `q: "engineer"` and `limit: 3`. Give me links to the original listings and the last check time.
-- Find remote positions first observed within seven days using `newWithinDays: 7` and `remoteOnly: true`. Check the linked posting for actual residency requirements.
+- Call `find_careers_pages` with `{"domains":["stripe.com","linear.app","example.org"]}`. Report the `boardUrl`, employer `name`, `provider`, and directory `reviewDate` for `matched` domains, and leave `unknown` domains without links.
+- Do not infer open vacancies, zero jobs, or hiring freezes from a `matched` or `unknown` directory entry. Open each employer's careers page directly to inspect current postings.
+- Keep private prospect lists out of `find_careers_pages`: MCP lookups send requested `domains` to `hiring.signalbeam.dev`. For private lists of up to 500 domains, match locally in your browser at [hiring.signalbeam.dev](https://hiring.signalbeam.dev/) or run `node check-hiring.mjs --links` from [the careers link toolkit](https://github.com/danhper/company-hiring-signals) against the static `/links.json` directory.
 - Check `signalbeam.dev` with `audit_domain`. Summarize visible tech and mail records with evidence and mark missing information as unknown.
 
-A missing board is unknown coverage. The first scan of each board is excluded from new-opening alerts. Counts and eligibility can change. For bulk research see the [n8n and Clay guide](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research). Paid Apify runs use a separate service and require an explicit spending decision. The supplied MCP configurations cannot start them.
+For public website profiles in n8n, see the [manual company research template](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research). Contact [contact@signalbeam.dev](mailto:contact@signalbeam.dev) to report an inaccurate employer link.

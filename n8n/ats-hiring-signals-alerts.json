@@ -1,10 +1,10 @@
 {
-  "name": "Daily ATS Hiring Signals & Salary Alerts (danhper/ats-remote-jobs-engine)",
+  "name": "Fictional ATS Demo Preview (danhper/ats-remote-jobs-engine)",
   "nodes": [
     {
       "parameters": {
-        "content": "## Daily hiring alerts\n\n1. In **Run ATS & Remote Jobs Engine**, choose Header Auth with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`. Keep the workflow inactive during setup.\n2. Leave **Prepare hiring search** in `demo` mode. Apify returns two fictional engineers at `careers.example` with zero job charges and no employer requests. Inspect **Filter Keywords, Salary & Deduplicate** for the preview. It skips Slack and alert history.\n3. To opt in, choose a private Slack channel and credential, then change `mode` to `'index'`. Check the daily 09:00 schedule and time zone before publishing. Manual paid tests can also post to Slack.\n\n**Paid index search** uses saved postings only. Choose bare domains and whole title words or phrases. Set `minSalaryUsd` to a yearly floor such as 150000 to exclude jobs with a lower or unknown minimum. Pay is estimated. Review the original posting.\n\nUp to two jobs per employer and five total at $0.002 each, capped at $0.01 per run. n8n sends the last 5,000 alerted IDs before billing. Only successful triggered runs save this history. An optional `watchlistName` also remembers deliveries on Apify, even if Slack fails. Checks can return older matches. Repeat runs can charge again. Check Apify Runs before retrying.",
-        "height": 590,
+        "content": "## Fictional ATS demo (manual start only)\n\nThe shared jobs index, counts and exports are paused. `https://hiring.signalbeam.dev` provides only employer careers page links (browser matcher, `GET /api/links?domain=stripe.com` and the `find_careers_pages` MCP tool).\n\nKeep this template **inactive**. It uses **Start manually** only and runs the built-in `careers.example` fictional demo (`searchIndex: false`, `authorizedSources: false`, `liveCompanyDomains: [\"careers.example\"]`), with no schedule, no paid live runs and no outbound messaging.\n\n1. Run **Prepare fictional demo** alone to inspect `actorInput` offline without credentials or network requests.\n2. To inspect the Apify demo response, choose Header Auth in **Run ATS & Remote Jobs Engine** (`Authorization` set to `Bearer YOUR_APIFY_TOKEN`) and start manually. Apify returns two synthetic engineering rows from `careers.example` with zero `job-result` event charges and no employer requests (`maxTotalChargeUsd=0.01`; check any Apify platform usage).\n3. Stale index or live options (`index`, `live`, `searchIndex: true`, `authorizedSources: true`, `companyDomains`, `companyBoards`, `watchlistName`) and non-demo or unapproved sites (including SmartRecruiters and `allbirds.com`) are rejected before the HTTP step.\n\nSupport: `contact@signalbeam.dev` (do not send credentials).",
+        "height": 560,
         "width": 690
       },
       "id": "note-ats-setup",
@@ -13,24 +13,15 @@
       "typeVersion": 1,
       "position": [
         220,
-        -250
+        -230
       ]
     },
     {
-      "parameters": {
-        "rule": {
-          "interval": [
-            {
-              "field": "cronExpression",
-              "expression": "0 9 * * *"
-            }
-          ]
-        }
-      },
-      "id": "trigger-ats-daily",
-      "name": "Daily Schedule Trigger",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
+      "parameters": {},
+      "id": "trigger-ats-manual",
+      "name": "Start manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
       "position": [
         260,
         400
@@ -39,10 +30,10 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Change only mode to 'index' to opt in to paid runs. The other settings apply only in index mode.\nconst options = {\n  mode: 'demo',\n  companyDomains: ['stripe.com', 'linear.app', 'anthropic.com'],\n  titleKeywords: ['engineer'],\n  minSalaryUsd: null,\n  watchlistName: '',\n  maxJobsPerCompany: 2,\n  maxJobs: 5,\n};\n\nif ($input.all().length !== 1) throw new Error('Expected one trigger.');\nif (options.mode === 'demo') {\n  const actorInput = {\n    searchIndex: false, companyBoards: [], liveCompanyDomains: ['careers.example'],\n    titleKeywords: ['engineer'], maxJobsPerCompany: 2, maxJobs: 2,\n  };\n  return [{ json: { demo: true, actorInput } }];\n}\n\nconst { mode, companyDomains, titleKeywords, minSalaryUsd, watchlistName, maxJobsPerCompany, maxJobs } = options;\nif (mode !== 'index' || Object.keys(options).some(key =>\n    !['mode', 'companyDomains', 'titleKeywords', 'minSalaryUsd', 'watchlistName', 'maxJobsPerCompany', 'maxJobs'].includes(key))) {\n  throw new Error('Check the settings. Choose demo or index.');\n}\nif (!Number.isInteger(maxJobs) || maxJobs < 1 || maxJobs > 5 ||\n    !Number.isInteger(maxJobsPerCompany) || maxJobsPerCompany < 1 || maxJobsPerCompany > maxJobs) {\n  throw new Error('Choose 1 to 5 jobs and a per-company limit within that total.');\n}\nif (!Array.isArray(companyDomains) || !companyDomains.length || companyDomains.length > 500) {\n  throw new Error('Choose 1 to 500 bare employer domains.');\n}\nconst domains = new Set();\nfor (const input of companyDomains) {\n  const domain = typeof input === 'string' ? input.trim().toLowerCase().replace(/^www\\./, '') : '';\n  if (domain.length > 253 || domain.startsWith('www.') || domain.endsWith('.example') ||\n      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) {\n    throw new Error('Use bare employer domains from the hiring index.');\n  }\n  domains.add(domain);\n}\nif (!Array.isArray(titleKeywords) || !titleKeywords.length || titleKeywords.length > 100 ||\n    titleKeywords.some(t => typeof t !== 'string' || !t.trim() || t.length > 128)) {\n  throw new Error('Choose 1 to 100 title words or phrases of up to 128 characters.');\n}\nif (minSalaryUsd !== null && (!Number.isSafeInteger(minSalaryUsd) || minSalaryUsd < 1000)) {\n  throw new Error('Use null or an annual USD floor of at least 1000.');\n}\nif (watchlistName !== '' && (typeof watchlistName !== 'string' || watchlistName.length > 40 ||\n    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(watchlistName))) {\n  throw new Error('Use an empty string or 1 to 40 lowercase letters and digits with single separating hyphens.');\n}\n\n// Carry forward only the last 5,000 alerted job IDs. Never silently reset damaged history.\nconst history = $getWorkflowStaticData('global').seenJobIds;\nconst excludeJobIds = history === undefined ? [] : history;\nif (!Array.isArray(excludeJobIds) || excludeJobIds.length > 5000 || excludeJobIds.some(id =>\n    typeof id !== 'string' || !/^(greenhouse|lever|ashby|smartrecruiters)_[0-9a-f]{16}$/.test(id))) {\n  throw new Error('Check saved job IDs before starting another paid search.');\n}\nconst actorInput = {\n  searchIndex: true, companyBoards: [], companyDomains: [...domains], maxJobsPerCompany, maxJobs,\n  titleKeywords: titleKeywords.map(t => t.trim()), salaryMatch: 'floor', excludeJobIds,\n};\nif (minSalaryUsd !== null) actorInput.minSalaryUsd = minSalaryUsd;\nif (watchlistName) actorInput.watchlistName = watchlistName;\nreturn [{ json: { demo: false, actorInput } }];"
+        "jsCode": "// Fictional careers.example demo only. Shared index search and paid live checks are rejected here.\nconst options = {\n  mode: 'demo',\n  searchIndex: false,\n  authorizedSources: false,\n  companyBoards: [],\n  liveCompanyDomains: ['careers.example'],\n  titleKeywords: ['engineer'],\n  locations: [],\n  maxJobsPerCompany: 2,\n  maxJobs: 2,\n};\n\nconst items = $input.all();\nif (items.length !== 1 || !items[0].json || typeof items[0].json !== 'object' || Array.isArray(items[0].json)) {\n  throw new Error('Start manually with a single input item.');\n}\nconst allowed = [\n  'mode', 'searchIndex', 'authorizedSources', 'companyBoards',\n  'liveCompanyDomains', 'titleKeywords', 'locations', 'maxJobsPerCompany', 'maxJobs',\n];\nconst incoming = items[0].json;\nif (Object.keys(options).some(k => !allowed.includes(k)) || Object.keys(incoming).some(k => !allowed.includes(k))) {\n  throw new Error('Stale index, watchlist or live settings are rejected. This template runs only the careers.example demo.');\n}\nconst config = { ...options, ...incoming };\nif (config.mode !== 'demo' || config.searchIndex !== false || config.authorizedSources !== false) {\n  throw new Error('Keep mode \"demo\", searchIndex false and authorizedSources false. Shared index and paid live runs are disabled.');\n}\nif (!Array.isArray(config.companyBoards) || config.companyBoards.length !== 0) {\n  throw new Error('Keep companyBoards empty. Direct board checks are disabled in this demo template.');\n}\nif (!Array.isArray(config.liveCompanyDomains) || config.liveCompanyDomains.length !== 1 ||\n    typeof config.liveCompanyDomains[0] !== 'string' ||\n    config.liveCompanyDomains[0].trim().toLowerCase() !== 'careers.example') {\n  throw new Error('Only liveCompanyDomains: [\"careers.example\"] is permitted in this fictional demo.');\n}\nconst { maxJobs, maxJobsPerCompany } = config;\nif (!Number.isInteger(maxJobs) || maxJobs < 1 || maxJobs > 3 ||\n    !Number.isInteger(maxJobsPerCompany) || maxJobsPerCompany < 1 || maxJobsPerCompany > maxJobs) {\n  throw new Error('Choose 1 to 3 fictional demo rows and a per-company cap within maxJobs.');\n}\nfunction cleanTerms(list, label) {\n  if (!Array.isArray(list) || list.length > 10 ||\n      list.some(v => typeof v !== 'string' || !v.trim() || v.length > 128)) {\n    throw new Error('Choose 0 to 10 non-empty ' + label + ' strings of up to 128 characters.');\n  }\n  const out = [];\n  const seen = new Set();\n  for (const raw of list) {\n    const trimmed = raw.trim();\n    const key = trimmed.toLowerCase();\n    if (!seen.has(key)) {\n      seen.add(key);\n      out.push(trimmed);\n    }\n  }\n  return out;\n}\nconst titleKeywords = cleanTerms(config.titleKeywords, 'titleKeywords');\nconst locations = cleanTerms(config.locations, 'locations');\nconst actorInput = {\n  searchIndex: false,\n  authorizedSources: false,\n  companyBoards: [],\n  liveCompanyDomains: ['careers.example'],\n  titleKeywords,\n  ...(locations.length ? { locations } : {}),\n  maxJobsPerCompany,\n  maxJobs,\n};\nreturn [{ json: { demo: true, actorInput } }];"
       },
       "id": "code-ats-prepare",
-      "name": "Prepare hiring search",
+      "name": "Prepare fictional demo",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -67,6 +58,7 @@
           "response": {
             "response": {
               "fullResponse": true,
+              "neverError": true,
               "responseFormat": "json"
             }
           }
@@ -94,7 +86,7 @@
             },
             {
               "name": "fields",
-              "value": "id,externalId,indexId,source,sourceType,sourceBoard,synthetic,domain,title,location,url,salaryMinUsd,salaryMaxUsd"
+              "value": "id,externalId,source,sourceType,sourceBoard,synthetic,domain,company,title,location,url"
             }
           ]
         }
@@ -117,94 +109,31 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Validate the complete response before touching alert history. Never echo raw error bodies.\nconst { demo, actorInput: search } = $('Prepare hiring search').first().json;\nconst packets = $input.all();\nconst response = packets.length === 1 && packets[0].json;\nfunction reject() {\n  throw new Error('Unexpected job results. Inspect the dataset and charges in Apify before trying again.');\n}\nif (![200, 201].includes(response?.statusCode) || !Array.isArray(response.body) ||\n    !Number.isInteger(search.maxJobs) || search.maxJobs < 1 || search.maxJobs > 5 ||\n    response.body.length > search.maxJobs) reject();\nconst rows = response.body;\n\nif (demo === true) {\n  const preview = [\n    { title: 'Platform Engineer', location: 'London, United Kingdom' },\n    { title: 'Senior Data Engineer', location: 'Remote - United States' },\n  ];\n  if (rows.length !== preview.length || rows.some((r, i) => r?.synthetic !== true || r.source !== 'sample' ||\n      r.sourceType !== 'sample' || r.domain !== 'careers.example' || r.title !== preview[i].title ||\n      r.location !== preview[i].location)) reject();\n  return [{ json: { demo: true, preview, hasMatches: false, matchCount: 0, slackText: '' } }];\n}\nif (demo !== false || search.searchIndex !== true || !search.companyDomains?.length ||\n    !Number.isInteger(search.maxJobsPerCompany) || search.maxJobsPerCompany < 1 ||\n    search.maxJobsPerCompany > search.maxJobs || search.salaryMatch !== 'floor') reject();\n\n// Use the Actor's literal, Unicode-aware title matching and the bottom of a salary range.\nconst terms = search.titleKeywords.map(term => {\n  const escaped = term.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\s+/g, '\\\\s+');\n  return new RegExp('(?<![\\\\p{L}\\\\p{N}])' + escaped + '(?![\\\\p{L}\\\\p{N}])', 'iu');\n});\nfunction label(value, length) {\n  return value.replace(/\\b(?:[a-z]+:\\/\\/|www\\.)\\S+/gi, ' ')\n    .replace(/[^\\p{L}\\p{N}\\p{M}()+,'/-]+/gu, ' ').trim().slice(0, length).replace(/[\\uD800-\\uDBFF]$/, '');\n}\nfunction pay(low, high) {\n  const amount = n => n === null || (Number.isSafeInteger(n) && n > 0);\n  if (!amount(low) || !amount(high) || (low !== null && high !== null && low > high) ||\n      (search.minSalaryUsd !== undefined && (low === null || low < search.minSalaryUsd))) reject();\n  const usd = n => '$' + n.toLocaleString('en-US');\n  if (low === null && high === null) return 'Pay unknown';\n  const range = low === null ? 'up to ' + usd(high) : high === null ? 'from ' + usd(low)\n    : low === high ? usd(low) : usd(low) + '–' + usd(high);\n  return 'Est. ' + range + ' USD/year';\n}\nfunction posting(r, slug) {\n  // Only exact HTTPS posting paths can become Slack links. Custom sites stay in Apify.\n  const paths = [];\n  const id = r.externalId;\n  if (r.source === 'greenhouse' && /^\\d{1,18}$/.test(id)) {\n    for (const host of ['job-boards.greenhouse.io', 'job-boards.eu.greenhouse.io', 'boards.greenhouse.io']) {\n      paths.push('https://' + host + '/' + slug + '/jobs/' + id);\n    }\n    if (slug === 'stripe' && r.domain === 'stripe.com') paths.push('https://stripe.com/jobs/search?gh_jid=' + id);\n  }\n  if (/^[a-z0-9][a-z0-9-]{0,79}$/i.test(id)) {\n    if (r.source === 'ashby') paths.push('https://jobs.ashbyhq.com/' + slug + '/' + id);\n    if (r.source === 'lever') paths.push('https://jobs.lever.co/' + slug + '/' + id);\n  }\n  return paths.includes(r.url) ? '<' + r.url + '|Posting>' : 'See Apify ID `' + r.id + '`';\n}\n\nconst ids = new Set(search.excludeJobIds);\nconst counts = new Map();\nconst indexIds = new Set();\nconst urls = new Set();\nconst lines = ['Hiring alerts · ' + rows.length + ' matching jobs'];\nconst text = (v, max) => typeof v === 'string' && v.length <= max && v.trim();\nfor (const r of rows) {\n  const board = text(r?.sourceBoard, 160) && /^(ashby|greenhouse|lever):([a-z0-9][a-z0-9._-]{0,127})$/i.exec(r.sourceBoard);\n  if (!board || board[2].includes('..') || r.source !== board[1] || r.sourceType !== 'ats' || r.synthetic != null ||\n      !search.companyDomains.includes(r.domain) || !text(r.externalId, 160) || r.indexId !== r.sourceBoard + ':' + r.externalId ||\n      !text(r.id, 40) || !/^(ashby|greenhouse|lever)_[0-9a-f]{16}$/.test(r.id) || !r.id.startsWith(r.source + '_') ||\n      ids.has(r.id) || !text(r.title, 1024) || !terms.some(term => term.test(r.title)) ||\n      !text(r.location, 2048) || !text(r.url, 4096) || indexIds.has(r.indexId) || urls.has(r.url) ||\n      !/^https?:\\/\\/(?:[a-z0-9-]+\\.)+[a-z]{2,63}\\/[^\\s<>\"|`\\\\]+$/i.test(r.url)) reject();\n  const n = (counts.get(r.domain) ?? 0) + 1;\n  if (n > search.maxJobsPerCompany) reject();\n  counts.set(r.domain, n);\n  ids.add(r.id);\n  indexIds.add(r.indexId);\n  urls.add(r.url);\n  const title = label(r.title, 80);\n  if (!title) reject();\n  const location = label(r.location, 45) || 'Unspecified';\n  lines.push('• `' + r.domain + '` · `' + title + '` · `' + location + '` · ' +\n    pay(r.salaryMinUsd, r.salaryMaxUsd) + ' · ' + posting(r, board[2]));\n}\nconst slackText = rows.length ? lines.join('\\n') : '';\nif (slackText.length > 3900) reject();\nif (rows.length) $getWorkflowStaticData('global').seenJobIds = [...ids].slice(-5000);\nreturn [{ json: { demo: false, hasMatches: rows.length > 0, matchCount: rows.length, slackText } }];"
+        "jsCode": "// Accept only verified synthetic careers.example rows. Never echo raw error bodies or untrusted text.\nconst { demo, actorInput: search } = $('Prepare fictional demo').first().json;\nconst packets = $input.all();\nconst response = packets.length === 1 && packets[0].json;\nfunction reject() {\n  throw new Error('Unexpected demo results. Inspect the Apify run and confirm zero job-result charges before retrying.');\n}\nif (demo !== true || !search || search.searchIndex !== false || search.authorizedSources !== false ||\n    !Array.isArray(search.companyBoards) || search.companyBoards.length !== 0 ||\n    !Array.isArray(search.liveCompanyDomains) || search.liveCompanyDomains.length !== 1 ||\n    search.liveCompanyDomains[0] !== 'careers.example' ||\n    !Array.isArray(search.titleKeywords) ||\n    (search.locations !== undefined && !Array.isArray(search.locations)) ||\n    !Number.isInteger(search.maxJobs) || search.maxJobs < 1 || search.maxJobs > 3 ||\n    !Number.isInteger(search.maxJobsPerCompany) || search.maxJobsPerCompany < 1 ||\n    search.maxJobsPerCompany > search.maxJobs ||\n    ![200, 201].includes(response?.statusCode) || !Array.isArray(response.body)) {\n  reject();\n}\nfunction compile(terms = []) {\n  return terms.map(term => {\n    const escaped = String(term).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\s+/g, '\\\\s+');\n    return new RegExp('(?<![\\\\p{L}\\\\p{N}])' + escaped + '(?![\\\\p{L}\\\\p{N}])', 'iu');\n  });\n}\nconst titleTerms = compile(search.titleKeywords);\nconst locationTerms = compile(search.locations);\nconst catalog = [\n  { externalId: 'platform', title: 'Platform Engineer', location: 'London, United Kingdom', url: 'https://careers.example/jobs/platform' },\n  { externalId: 'data', title: 'Senior Data Engineer', location: 'Remote - United States', url: 'https://careers.example/jobs/data' },\n  { externalId: 'design', title: 'Product Designer', location: 'Toronto, Canada', url: 'https://careers.example/jobs/design' },\n];\nconst expected = catalog\n  .filter(job => (!titleTerms.length || titleTerms.some(re => re.test(job.title))) &&\n    (!locationTerms.length || locationTerms.some(re => re.test(job.location))))\n  .slice(0, Math.min(search.maxJobs, search.maxJobsPerCompany));\n\nconst rows = response.body;\nif (rows.length !== expected.length) reject();\nconst seenIds = new Set();\nfor (let i = 0; i < expected.length; i++) {\n  const r = rows[i];\n  const exp = expected[i];\n  if (r?.synthetic !== true || r.source !== 'sample' || r.sourceType !== 'sample' ||\n      r.domain !== 'careers.example' || r.title !== exp.title || r.location !== exp.location ||\n      (r.externalId !== undefined && r.externalId !== exp.externalId) ||\n      (r.sourceBoard !== undefined && r.sourceBoard !== 'sample:careers.example') ||\n      (r.company !== undefined && r.company !== 'Example Employer (fictional)') ||\n      (r.url !== undefined && r.url !== exp.url) ||\n      (r.id !== undefined && (!/^sample_[0-9a-f]{16}$/.test(r.id) || seenIds.has(r.id)))) {\n    reject();\n  }\n  if (r.id !== undefined) seenIds.add(r.id);\n}\nconst preview = expected.map(({ externalId, title, location, url }) => ({\n  domain: 'careers.example',\n  synthetic: true,\n  externalId,\n  title,\n  location,\n  url,\n}));\nreturn [{\n  json: {\n    demo: true,\n    synthetic: true,\n    domain: 'careers.example',\n    jobCount: preview.length,\n    chargedJobEvents: 0,\n    preview,\n  },\n}];"
       },
-      "id": "code-ats-filter",
-      "name": "Filter Keywords, Salary & Deduplicate",
+      "id": "code-ats-verify",
+      "name": "Verify fictional demo",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         1040,
         400
       ]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict"
-          },
-          "conditions": [
-            {
-              "id": "cond-has-matches",
-              "leftValue": "={{ $json.hasMatches }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "equals"
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "if-ats-matches",
-      "name": "Has Matching Jobs?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        1300,
-        400
-      ]
-    },
-    {
-      "parameters": {
-        "select": "channel",
-        "channelId": {
-          "__rl": true,
-          "mode": "name",
-          "value": ""
-        },
-        "text": "={{ $json.slackText }}",
-        "otherOptions": {
-          "unfurl_links": false,
-          "unfurl_media": false,
-          "link_names": false
-        }
-      },
-      "id": "slack-ats-alert",
-      "name": "Post Hiring Signals to Slack",
-      "type": "n8n-nodes-base.slack",
-      "typeVersion": 2.2,
-      "position": [
-        1560,
-        380
-      ],
-      "credentials": {
-        "slackApi": {
-          "id": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL_ID",
-          "name": "Slack Account"
-        }
-      },
-      "retryOnFail": false
     }
   ],
   "connections": {
-    "Daily Schedule Trigger": {
+    "Start manually": {
       "main": [
         [
           {
-            "node": "Prepare hiring search",
+            "node": "Prepare fictional demo",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Prepare hiring search": {
+    "Prepare fictional demo": {
       "main": [
         [
           {
@@ -219,34 +148,11 @@
       "main": [
         [
           {
-            "node": "Filter Keywords, Salary & Deduplicate",
+            "node": "Verify fictional demo",
             "type": "main",
             "index": 0
           }
         ]
-      ]
-    },
-    "Filter Keywords, Salary & Deduplicate": {
-      "main": [
-        [
-          {
-            "node": "Has Matching Jobs?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has Matching Jobs?": {
-      "main": [
-        [
-          {
-            "node": "Post Hiring Signals to Slack",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        []
       ]
     }
   },
