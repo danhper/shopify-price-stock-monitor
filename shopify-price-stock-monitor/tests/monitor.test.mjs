@@ -157,6 +157,64 @@ test('demo and cost preview work offline', async () => {
   assert.throws(() => buildConfig(['--collection', '/'], {}));
 });
 
+test('the fictional comparison and both Actor sample names never start runs or send alerts', async (t) => {
+  const directory = await setup(t);
+  const env = { SLACK_WEBHOOK_URL: 'https://hooks.example.org/test', NOTIFY_ON_NO_CHANGES: 'true' };
+  const offline = await check(directory, fixture([]), ['--demo'], env);
+  assert.equal(offline.status, 0);
+  assert.deepEqual(offline.requests, []);
+  const diff = JSON.parse(offline.stdout);
+  assert.equal(diff.synthetic, true);
+  assert.match(diff.note, /Fictional/);
+  assert.deepEqual(diff.notificationsSent, []);
+  for (const input of ['demo.signalbeam.example', 'https://WWW.DEMO.SIGNALBEAM.DEV./', 'demo.signalbeam.dev,www.demo.signalbeam.example']) {
+    const result = await check(directory, fixture([]), ['--dry-run', '--stores', input, '--max-products', '10'], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.requests, []);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.synthetic, true);
+    assert.equal(report.estimatedMaxCostUsd, 0);
+    assert.deepEqual(report.actorInput.storeUrls, ['https://demo.signalbeam.example']);
+  }
+});
+
+test('retired sites, sample domains and mixed lists fail before billing', async (t) => {
+  const directory = await setup(t);
+  for (const input of [
+    '', 'allbirds.com', 'https://WWW.ALLBIRDS.COM./private?token=secret',
+    'regional.shop.allbirds.com', 'https://%61llbirds.com', example + ',shop.allbirds.com',
+    'http://' + example, 'demo.example', 'other.demo.signalbeam.example', 'not-demo.signalbeam.dev',
+    'demo.signalbeam.example', 'www.demo.signalbeam.dev', 'demo.signalbeam.example,' + example,
+    example + ',https://WWW.DEMO.SIGNALBEAM.DEV./',
+  ]) {
+    const result = await check(directory, fixture([]), [], { STORE_URLS: input });
+    assert.equal(result.status, 1, input);
+    assert.deepEqual(result.requests, []);
+    assert.doesNotMatch(result.stderr, /private|secret|allbirds/i);
+  }
+  const mixed = await check(directory, fixture([]), ['--dry-run', '--stores', 'demo.signalbeam.example,' + example]);
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.stderr, /separate/);
+  assert.deepEqual(mixed.requests, []);
+});
+
+test('invented local snapshots never seed a live comparison or trigger a paid run', async (t) => {
+  const directory = await setup(t);
+  const file = path.join(directory, example + '.json');
+  for (const old of [
+    { synthetic: true, products: [product(1)] },
+    [{ ...product(1), synthetic: true }],
+    { products: [product(1)], lastCompleteSnapshot: { products: [product(1, 80, true, 'demo.signalbeam.example')] } },
+  ]) {
+    await writeFile(file, JSON.stringify(old));
+    const result = await check(directory, fixture(products(1)));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /synthetic/);
+    assert.deepEqual(result.requests, []);
+    assert.equal(await readFile(file, 'utf8'), JSON.stringify(old));
+  }
+});
+
 test('ambiguous flags cannot silently trigger a paid run', async (t) => {
   const directory = await setup(t);
   for (const flags of [['--dry-rnu'], ['--dry-run', 'yes'], ['--dry-run', '--dry-run=false'],
@@ -304,7 +362,7 @@ test('an ambiguous catalog drop keeps the complete catalog and still reports pri
 
 test('two stores must each fill their product quota for an exhausted budget to count as a sample', async (t) => {
   const directory = await setup(t);
-  const other = 'other.example';
+  const other = 'other.test';
   const first = products(25);
   const second = products(25, other);
   const twoStores = { ...exhausted, storesRequested: 2, storesVerifiedShopify: 2 };
@@ -338,6 +396,8 @@ test('large complete checks read successive dataset pages before accepting a bas
 
 const cappedRows = products(25);
 const failures = [
+  ['synthetic summary', fixture([product(1, 50)], { sample: true }), /Synthetic runs/],
+  ['synthetic row in live results', fixture([product(1, 50), { ...product(2), synthetic: true }]), /Synthetic products/],
   ['missing summary', { ...fixture(cappedRows), summary: null }, /API 404/],
   ['failed page with exact cap', fixture([product(1, 60), ...cappedRows.slice(1)], {
     ...exhausted,

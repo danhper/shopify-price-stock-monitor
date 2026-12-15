@@ -12,14 +12,14 @@ Run from the folder containing `src/monitor.mjs`.
 
 ```sh
 node src/monitor.mjs --demo
-node src/monitor.mjs --stores example.com --max-products 25 --dry-run
+node src/monitor.mjs --stores demo.signalbeam.example --max-products 10 --dry-run
 ```
 
 Use `--dry-run` to preview the exact input before spending anything. Unknown or repeated flags stop before any request. The CLI removes paths, query parameters and fragments from store URLs. If you include a path, the report shows a warning without repeating it.
 
-The demo shows a price drop and a restock from fictional snapshots. The dry run shows the exact input and $0.02 ceiling for the sample configuration. Both commands work without an Apify token or a live request.
+The offline demo shows a fictional price drop and restock. The dry run previews the separate ten-product Actor example with zero paid events. The CLI accepts `demo.signalbeam.example` and its `demo.signalbeam.dev` alias only in previews. Keep them separate from live stores. Neither command needs a token, starts a run, sends alerts or saves a baseline.
 
-## Cost per check
+## Cost per live check
 
 The base rate is $0.0008 per exported product, including all of its variants. Every live check starts one Actor run, even when prices and stock stay the same. The monitor sets the Apify run limit to $0.0008 × the product limit per store × the number of distinct storefront domains.
 
@@ -36,10 +36,16 @@ Check the Actor's current rates and your plan's platform charges before enabling
 
 ## Run a live check
 
-Set `APIFY_TOKEN` to an Apify API token and replace `example.com` with the final storefront domain. [Apify token settings](https://console.apify.com/settings/integrations)
+Choose a public HTTPS storefront you own or have permission to monitor. Follow its website and API terms. Set `STORE_URLS` to its final storefront domain and preview the spending ceiling first.
 
 ```sh
-node src/monitor.mjs --stores example.com --max-products 25
+node src/monitor.mjs --max-products 25 --dry-run
+```
+
+To start a **paid** check, set `APIFY_TOKEN` privately using [Apify token settings](https://console.apify.com/settings/integrations). The following command costs up to $0.02 per store in product charges.
+
+```sh
+node src/monitor.mjs --max-products 25
 ```
 
 - Set `--stores` or `STORE_URLS` to a comma-separated list of storefront URLs.
@@ -64,7 +70,7 @@ Delivery occurs before baselines advance. If a webhook fails after another chann
 
 ## Storefront and currency
 
-Use a store domain such as `www.example.com`. The check uses the root catalog. A product link or a path such as `/en-gb` cannot narrow the check to a single product or market. Use `--collection` for a collection. Confirm the same market for both checks, since stores can vary prices by location even within one currency.
+Use the authorized store’s domain or HTTPS URL. The check uses the root catalog. A product link or a path such as `/en-gb` cannot narrow the check to a single product or market. Use `--collection` for a collection. Confirm the same market for both checks, since stores can vary prices by location even within one currency.
 
 A price alert requires two nonnegative prices and matching three-letter currency codes. When either code is missing or changes, each store’s JSON report shows how many variant comparisons it skipped in `diff.summary.priceComparisonsSkippedCurrency`. The monitor still reports changes between explicit in-stock and sold-out values.
 
@@ -72,7 +78,7 @@ A price alert requires two nonnegative prices and matching three-letter currency
 
 1. Use the template to make a **private** copy. Open **Daily Shopify Price & Stock Monitor** and run it with **live** unchecked to try the offline demo.
 2. In **Settings → Secrets and variables → Actions**, add `APIFY_TOKEN` as a secret. Add the optional notification URLs as secrets.
-3. Set the repository variable `SHOPIFY_STORE_URLS` and choose `MAX_PRODUCTS_PER_STORE`. Set `COLLECTION_HANDLE` if you want to restrict checks to one collection handle.
+3. Set the repository variable `SHOPIFY_STORE_URLS` to authorized stores only. Choose `MAX_PRODUCTS_PER_STORE` and optionally `COLLECTION_HANDLE`. The default 100-product limit costs up to $0.08 per store per live run.
 4. Use **Run workflow** on the default branch with **live** checked. Verify the spending limit in the job log and confirm that a complete or sampled baseline was saved.
 5. Set `ENABLE_DAILY_MONITOR` to true to opt into a new paid check every day at 09:00 UTC. Set it to false to stop future scheduled checks. GitHub runner and cache allowances depend on your plan.
 

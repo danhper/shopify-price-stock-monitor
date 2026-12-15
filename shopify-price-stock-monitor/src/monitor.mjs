@@ -20,6 +20,8 @@ import {
 
 const APIFY_API_BASE = 'https://api.apify.com/v2';
 const ACTOR_ID = 'danhper~shopify-store-intelligence';
+const SAMPLE_STORE = 'demo.signalbeam.example';
+const SAMPLE_ALIAS = 'demo.signalbeam.dev';
 const MINIMUM_RUN_CHARGE_USD = 0.01;
 const TERMINAL_RUN_STATUSES = new Set(['SUCCEEDED', 'FAILED', 'TIMED-OUT', 'ABORTED']);
 const WAIT_SECONDS = 60;
@@ -60,7 +62,7 @@ export function normalizeStoreDomain(raw) {
   try {
     const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     const url = new URL(withProto);
-    if (url.username || url.password || url.port) return null;
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     return url.hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '') || null;
   } catch {
     return null;
@@ -129,6 +131,7 @@ async function waitForRun(token, run) {
 }
 
 function validateSummary(summary, storeCount, maxProducts) {
+  if (summary?.sample || summary?.synthetic) throw new Error('Synthetic runs cannot supply a live baseline.');
   if (
     summary?.mode !== 'catalog_only' ||
     summary.storesRequested !== storeCount ||
@@ -144,7 +147,8 @@ function validateSummary(summary, storeCount, maxProducts) {
     throw new Error('Missing or inconsistent Actor SUMMARY for catalog_only.');
   }
   if (summary.failedStores.length > 0) {
-    const failures = summary.failedStores.map((store) => `${store?.inputUrl} (${store?.reason})`);
+    const failures = summary.failedStores.map((store) =>
+      typeof store?.reason === 'string' && /^[a-z0-9_]{1,80}$/.test(store.reason) ? store.reason : 'check_failed');
     throw new Error(`Store checks failed: ${failures.join(', ')}`);
   }
   if (summary.storesFailed !== 0 || summary.storesNotShopify !== 0 || summary.storesVerifiedShopify !== storeCount) {
@@ -165,6 +169,7 @@ async function fetchCatalog(token, datasetId, expectedCount, storeDomains, maxPr
       throw new Error('Apify dataset does not match the product count in SUMMARY.');
     }
     for (const item of page) {
+      if (item?.synthetic) throw new Error('Synthetic products cannot supply a live baseline.');
       const domain = normalizeStoreDomain(item?.storeDomain);
       const catalog = catalogs.get(domain);
       if (!catalog) {
@@ -196,12 +201,19 @@ function hasProducts(snapshot) {
   return Array.isArray(snapshot) || Array.isArray(snapshot?.products);
 }
 
-async function loadSnapshot(filePath) {
+async function loadSnapshot(filePath, storeDomain) {
   try {
     const snapshot = JSON.parse(await fs.readFile(filePath, 'utf-8'));
     if (!hasProducts(snapshot) ||
         (snapshot.lastCompleteSnapshot && (!hasProducts(snapshot.lastCompleteSnapshot) || snapshot.lastCompleteSnapshot.incomplete))) {
       throw new Error(`Invalid snapshot at ${filePath}`);
+    }
+    for (const saved of [snapshot, snapshot.lastCompleteSnapshot].filter(Boolean)) {
+      const conflicts = row => row?.synthetic ||
+        (row?.storeDomain !== undefined && normalizeStoreDomain(row.storeDomain) !== storeDomain);
+      if (conflicts(saved) || (saved.products ?? saved).some(conflicts)) {
+        throw new Error('Cannot compare a synthetic or different storefront baseline. Use a separate snapshot directory.');
+      }
     }
     if (!snapshot.incomplete || snapshot.schemaVersion === 2) return snapshot;
 
@@ -274,14 +286,21 @@ export function buildConfig(argv, env) {
 
 export async function runMonitor(config) {
   if (!config.storeUrls?.length) {
-    throw new Error('No Shopify stores specified. Pass --stores https://www.allbirds.com or set STORE_URLS.');
+    throw new Error('Use --demo for a fictional offline example or supply authorized stores via --stores or STORE_URLS.');
   }
 
   const storeByDomain = new Map();
   let strippedNonRootPath = false;
   for (const url of config.storeUrls) {
     const domain = normalizeStoreDomain(url);
-    if (!domain) throw new Error('Provide valid storefront domains or HTTP(S) URLs in --stores.');
+    if (!domain) throw new Error('Provide valid storefront domains or HTTPS URLs in --stores.');
+    if (domain === SAMPLE_STORE || domain === SAMPLE_ALIAS) {
+      storeByDomain.set(SAMPLE_STORE, `https://${SAMPLE_STORE}`);
+      continue;
+    }
+    if (/(^|\.)(allbirds\.com|signalbeam\.dev|example)$/.test(domain)) {
+      throw new Error('This domain is unavailable for monitoring. Use --demo or choose a permitted storefront.');
+    }
     // The Actor only needs a storefront. Never forward or print a private
     // product path, signed query or fragment from a pasted URL.
     const scheme = /^https?:\/\//i.test(url);
@@ -297,6 +316,11 @@ export async function runMonitor(config) {
     ? ['Non-root storefront paths were stripped. The check covers the store catalog or the specified collection. It cannot select a region or an individual product by URL.']
     : [];
   const storeDomains = [...storeByDomain.keys()];
+  const sample = storeByDomain.has(SAMPLE_STORE);
+  if (sample && storeDomains.length > 1) throw new Error('Keep the synthetic example separate from live stores.');
+  if (sample && !config.dryRun) {
+    throw new Error('Use --dry-run to preview the synthetic Actor input or --demo to compare fictional snapshots offline.');
+  }
   const { maxProductsPerStore } = config;
   const totalProductLimit = storeDomains.length * maxProductsPerStore;
   const actorInput = {
@@ -307,15 +331,18 @@ export async function runMonitor(config) {
     includeFullDescription: false,
     ...(config.collectionHandle ? { collectionHandle: config.collectionHandle } : {}),
   };
-  const maxCharge = totalProductLimit * 8 / 10_000;
-  if (maxCharge < MINIMUM_RUN_CHARGE_USD) {
+  const maxCharge = sample ? 0 : totalProductLimit * 8 / 10_000;
+  if (!sample && maxCharge < MINIMUM_RUN_CHARGE_USD) {
     throw new Error(`The product limits give a $${maxCharge} ceiling, below Apify’s $${MINIMUM_RUN_CHARGE_USD} minimum for this Actor.`);
   }
   if (config.dryRun) {
     return {
       actorId: ACTOR_ID,
       dryRun: true,
-      note: 'Dry run enabled. No Apify run was started.',
+      ...(sample ? { synthetic: true } : {}),
+      note: sample
+        ? 'Fictional catalog with no paid Actor events. No Apify run was started.'
+        : 'Dry run enabled. No Apify run was started.',
       actorInput,
       estimatedMaxCostUsd: maxCharge,
       ...(warnings.length > 0 ? { warnings } : {}),
@@ -330,7 +357,7 @@ export async function runMonitor(config) {
     : config.snapshotDir;
   const stores = await Promise.all(storeDomains.map(async (storeDomain) => {
     const snapshotPath = toSnapshotFilePath(scope, storeDomain);
-    return { storeDomain, snapshotPath, previous: await loadSnapshot(snapshotPath) };
+    return { storeDomain, snapshotPath, previous: await loadSnapshot(snapshotPath, storeDomain) };
   }));
 
   const token = config.apifyToken;
@@ -435,6 +462,7 @@ export async function runMonitor(config) {
 async function main() {
   try {
     if (process.argv.includes('--demo')) {
+      if (process.argv.length !== 3) throw new Error('Use --demo by itself to compare fictional snapshots offline.');
       const { demo } = await import('./sample.mjs');
       console.log(JSON.stringify(demo(), null, 2));
       return;

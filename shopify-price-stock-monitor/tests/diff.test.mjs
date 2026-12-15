@@ -24,12 +24,12 @@ function makeProduct(id, overrides = {}) {
   const prices = variants.map((v) => v.price).filter((p) => typeof p === 'number');
   return {
     recordType: 'product',
-    storeDomain: overrides.storeDomain ?? 'allbirds.com',
+    storeDomain: overrides.storeDomain ?? 'fixture.example',
     productId: id,
     handle,
-    title: overrides.title ?? `Wool Runner ${id}`,
-    url: overrides.url ?? `https://www.allbirds.com/products/${handle}`,
-    vendor: overrides.vendor ?? 'Allbirds',
+    title: overrides.title ?? `Canvas Trainer ${id}`,
+    url: overrides.url ?? `https://www.fixture.example/products/${handle}`,
+    vendor: overrides.vendor ?? 'Fictional Outfitters',
     productType: overrides.productType ?? 'Shoes',
     tags: overrides.tags ?? ['runners'],
     publishedAt: '2026-01-01T00:00:00Z',
@@ -43,13 +43,13 @@ function makeProduct(id, overrides = {}) {
     variantCount: variants.length,
     variants,
     images: [],
-    descriptionText: 'Comfortable merino wool runner.',
+    descriptionText: 'A fictional canvas trainer.',
   };
 }
 
 function makeSnapshot(products, overrides = {}) {
   return {
-    storeDomain: overrides.storeDomain ?? 'allbirds.com',
+    storeDomain: overrides.storeDomain ?? 'fixture.example',
     capturedAt: overrides.capturedAt ?? '2026-12-14T09:00:00.000Z',
     incomplete: overrides.incomplete ?? false,
     incompleteReasons: overrides.incompleteReasons ?? [],
@@ -151,7 +151,7 @@ describe('diffSnapshots — core change detection', () => {
   it('detects new_product and removed_product on complete snapshots within normal drop bounds', () => {
     const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
     // Remove product #10 (10% drop <= 40%) and add product #11
-    const currProducts = [...prevProducts.slice(0, 9), makeProduct(11, { title: 'Wool Piper Go' })];
+    const currProducts = [...prevProducts.slice(0, 9), makeProduct(11, { title: 'Canvas Trainer Pro' })];
 
     const diff = diffSnapshots(makeSnapshot(prevProducts), makeSnapshot(currProducts));
 
@@ -232,13 +232,27 @@ describe('diffSnapshots — CRITICAL removal suppression guards', () => {
 });
 
 describe('formatters — Slack, Discord, and Markdown', () => {
+  it('carries fictional labels into previews, events and every alert format', () => {
+    const row = makeProduct(1, { storeDomain: 'shop.test' });
+    const next = { ...row, variants: [{ ...row.variants[0], price: 75 }] };
+    const diff = diffSnapshots([{ ...row, synthetic: true }], [next]);
+    assert.equal(diff.synthetic, true);
+    assert.equal(diff.events[0].synthetic, true);
+    assert.match(formatSlackBlocks(diff).text, /Fictional/);
+    assert.match(formatSlackBlocks(diff).blocks[0].text.text, /Fictional/);
+    assert.match(formatDiscordPayload(diff).embeds[0].title, /Fictional/);
+    assert.match(formatMarkdownSummary(diff), /Fictional/);
+    assert.equal(diffSnapshots(null, [makeProduct(1)]).synthetic, true);
+    assert.equal(diffSnapshots([row], [next]).synthetic, undefined);
+  });
+
   it('formats concise Slack Block Kit, Discord Embed, and Markdown summaries including suppression warnings', () => {
     const prevProducts = Array.from({ length: 10 }, (_, idx) => makeProduct(idx + 1));
     const currProducts = [
       makeProduct(1, {
-        title: 'Wool Runner Go',
+        title: 'Canvas Trainer Go',
         variants: [
-          { id: 101, title: 'Navy / 10', sku: 'WRG-NVY-10', price: 79, compareAtPrice: 110, available: true, grams: 350 },
+          { id: 101, title: 'Navy / 10', sku: 'CTG-NVY-10', price: 79, compareAtPrice: 110, available: true, grams: 350 },
         ],
       }),
       ...prevProducts.slice(1, 5),
@@ -250,9 +264,9 @@ describe('formatters — Slack, Discord, and Markdown', () => {
     const markdown = formatMarkdownSummary(diff);
 
     assert.ok(Array.isArray(slack.blocks));
-    assert.ok(slack.text.includes('allbirds.com'));
+    assert.ok(slack.text.includes('fixture.example'));
     assert.ok(slack.blocks.some((b) => b.text?.text?.includes('Removal alerts suppressed')));
-    assert.ok(slack.blocks.some((b) => b.text?.text?.includes('WRG-NVY-10')));
+    assert.ok(slack.blocks.some((b) => b.text?.text?.includes('CTG-NVY-10')));
 
     assert.equal(discord.embeds.length, 1);
     assert.ok(discord.embeds[0].description.includes('Removal alerts suppressed'));

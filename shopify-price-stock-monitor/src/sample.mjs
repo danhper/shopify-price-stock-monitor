@@ -6,8 +6,13 @@ const product = (price, available) => ({
   variants: [{ id: 31, title: 'Olive / M', sku: 'LIN-OLV-M', price, available }],
 });
 export function demo() {
-  return diffSnapshots(
+  const diff = diffSnapshots(
     { products: [product(80, false)], capturedAt: '2026-12-13T09:00:00Z' },
     { products: [product(64, true)], capturedAt: '2026-12-14T09:00:00Z' },
   );
+  return {
+    note: 'Fictional offline comparison. No Actor run, saved baseline or notifications.',
+    ...diff,
+    notificationsSent: [],
+  };
 }

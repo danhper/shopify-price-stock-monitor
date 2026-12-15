@@ -73,6 +73,12 @@ export function getCompleteSnapshot(snapshot) {
   return snapshot?.incomplete ? snapshot.lastCompleteSnapshot ?? null : snapshot ?? null;
 }
 
+function isSyntheticSnapshot(snapshot) {
+  const fictional = row => row?.synthetic === true || /(^|\.)(example|demo\.signalbeam\.dev)\.*$/i.test(row?.storeDomain);
+  const rows = Array.isArray(snapshot) ? snapshot : snapshot?.products;
+  return fictional(snapshot) || (Array.isArray(rows) && rows.some(fictional));
+}
+
 function getProductKey(product) {
   if (product.productId !== undefined && product.productId !== null) {
     return `id:${product.productId}`;
@@ -166,11 +172,13 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       : 0.01;
 
   const current = normalizeSnapshot(currentInput);
+  const synthetic = [currentInput, previousInput, previousInput?.lastCompleteSnapshot].some(isSyntheticSnapshot);
   const storeDomain = current.storeDomain ?? normalizeSnapshot(previousInput).storeDomain ?? 'unknown-store';
 
   // First run: establish baseline without emitting false alerts
   if (!previousInput) {
     return {
+      ...(synthetic ? { synthetic: true } : {}),
       storeDomain,
       isBaseline: true,
       previousCapturedAt: null,
@@ -397,6 +405,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
   };
 
   return {
+    ...(synthetic ? { synthetic: true } : {}),
     storeDomain,
     isBaseline: false,
     previousCapturedAt: previous.capturedAt,
@@ -404,7 +413,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     previousProductCount: previousCount,
     currentProductCount: currentCount,
     currentIncomplete: current.incomplete,
-    events,
+    events: synthetic ? events.map(event => ({ ...event, synthetic: true })) : events,
     warnings,
     summary,
   };
@@ -472,7 +481,7 @@ export function formatMarkdownSummary(diffResult, options = {}) {
   const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
 
   const lines = [];
-  lines.push(`${bold(`Shopify Catalog Monitor — ${storeDomain}`)}`);
+  lines.push(bold(`${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Catalog Monitor — ${storeDomain}`));
 
   if (diffResult.isBaseline) {
     const label = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
@@ -545,16 +554,17 @@ export function formatSlackBlocks(diffResult, options = {}) {
   const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
 
   const baselineLabel = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
+  const title = diffResult.synthetic ? 'Fictional example — Shopify Monitor' : 'Shopify Monitor';
   const fallbackText = diffResult.isBaseline
-    ? `Shopify Monitor (${storeDomain}): ${baselineLabel} saved (${currentProductCount} products).`
-    : `Shopify Monitor (${storeDomain}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
+    ? `${title} (${storeDomain}): ${baselineLabel} saved (${currentProductCount} products).`
+    : `${title} (${storeDomain}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
 
   const blocks = [
     {
       type: 'header',
       text: {
         type: 'plain_text',
-        text: `Shopify Monitor: ${storeDomain}`,
+        text: `${title}: ${storeDomain}`,
         emoji: true,
       },
     },
@@ -668,7 +678,7 @@ export function formatDiscordPayload(diffResult, options = {}) {
   return {
     embeds: [
       {
-        title: `Shopify Price & Stock Monitor — ${diffResult.storeDomain}`,
+        title: `${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Price & Stock Monitor — ${diffResult.storeDomain}`,
         description: markdown.slice(0, 4000),
         color,
         footer: {

@@ -6,8 +6,13 @@ const read = path => JSON.parse(readFileSync(new URL('../../' + path, import.met
 const workflow = read('n8n/shopify-price-stock-alerts.json');
 const node = id => workflow.nodes.find(n => n.id === id);
 const compare = new Function('$input', '$getWorkflowStaticData', node('code-shopify-diff').parameters.jsCode);
-const before = read('skills/shopify-variant-watch/assets/before.json');
-const after = read('skills/shopify-variant-watch/assets/after.json');
+const bundled = read('skills/shopify-variant-watch/assets/before.json');
+// Model an authorized source in memory. The unmodified .example fixtures are blocked in the workflow.
+const simulatedStore = rows => rows.map(row => ({
+  ...row, storeDomain: 'shop.test', url: row.url.replace('demo.example', 'shop.test'),
+}));
+const before = simulatedStore(bundled);
+const after = simulatedStore(read('skills/shopify-variant-watch/assets/after.json'));
 
 // Run only the embedded Code node. Simulate n8n serializing static data after each success.
 function monitor(data = {}) {
@@ -41,8 +46,9 @@ test('the inactive template caps a catalog-only run and routes just alerts to Sl
   assert.equal(http.parameters.genericAuthType, 'httpHeaderAuth');
   assert.equal(body.mode, 'catalog_only');
   assert.equal(body.inStockOnly, false);
-  assert.equal(body.storeUrls.length * body.maxProductsPerStore, 100);
-  assert.equal(url.searchParams.get('maxTotalChargeUsd'), '0.08');
+  assert.deepEqual(body.storeUrls, ['https://demo.signalbeam.example']);
+  assert.equal(body.maxProductsPerStore, 10);
+  assert.equal(url.searchParams.get('maxTotalChargeUsd'), '0.01');
   assert.equal(url.searchParams.get('restartOnError'), 'false');
   assert.equal(http.alwaysOutputData, true);
   const gate = node('if-shopify-alerts');
@@ -51,6 +57,24 @@ test('the inactive template caps a catalog-only run and routes just alerts to Sl
   const [yes, no] = workflow.connections[gate.name].main;
   assert.equal(yes[0].node, node('slack-shopify-alert').name);
   assert.deepEqual(no, []);
+});
+
+test('fictional rows cannot write history, mix with live results or reach Slack', () => {
+  const demo = product({}, { storeDomain: 'demo.signalbeam.example', synthetic: true });
+  const run = (...products) => compare({ all: () => products.map(json => ({ json })) },
+    () => assert.fail('Preview must not access live static data'));
+  const [{ json }] = run(...Array.from({ length: 10 }, (_, i) => ({ ...demo, productId: i + 1 })));
+  assert.equal(json.synthetic, true);
+  assert.equal(json.productCount, 10);
+  assert.equal(json.isBaseline, false);
+  assert.equal(json.hasAlerts, false);
+  assert.equal(json.alertCount, 0);
+  assert.equal(json.slackText, undefined);
+  assert.match(json.note, /Fictional/);
+  for (const input of [
+    [demo, product()], [product(), demo], [{ ...demo, synthetic: false }],
+    [product({}, { synthetic: true })], [product({}, { storeDomain: 'www.demo.signalbeam.dev' })], bundled,
+  ]) assert.throws(() => run(...input), /separate/);
 });
 
 test('the sample reports a price drop, a restock and a stockout only for matching IDs', () => {
@@ -70,7 +94,7 @@ test('the sample reports a price drop, a restock and a stockout only for matchin
 
 test('store, product and variant IDs isolate rows with reused titles or SKUs', () => {
   const run = monitor();
-  const other = product({ available: true }, { storeDomain: 'other.example' });
+  const other = product({ available: true }, { storeDomain: 'other.test' });
   run(product(), other);
   const [result, unchanged] = run(product({ id: 99, price: 1, available: true }), other);
   assert.equal(result.hasAlerts, false);
@@ -173,8 +197,8 @@ test('Slack links use verified storefront paths and labels cannot inject mention
   }));
   assert.doesNotMatch(unsafe.slackText, /[<>@]|evil\.example|\*fake\*|\nfoo/);
   assert.match(unsafe.slackText, /&amp; more/);
-  const [safe] = run(product({}, { url: 'https://www.demo.example/products/linen-shirt' }));
-  assert.match(safe.slackText, /<https:\/\/www\.demo\.example\/products\/linen-shirt\?variant=31\|Linen shirt \(Olive \/ M\)>/);
+  const [safe] = run(product({}, { url: 'https://www.shop.test/products/linen-shirt' }));
+  assert.match(safe.slackText, /<https:\/\/www\.shop\.test\/products\/linen-shirt\?variant=31\|Linen shirt \(Olive \/ M\)>/);
   assert.deepEqual(run(product({}, { storeDomain: 'demo.example>\n<!channel>' })), []);
 });
 
@@ -192,7 +216,7 @@ test('long labels leave room for whole Slack lines and the omitted count', () =>
 });
 
 test('legacy merged snapshots restart silently instead of comparing stale prices', () => {
-  const run = monitor({ shopifyBaselines: { 'demo.example': { products: before } } });
+  const run = monitor({ shopifyBaselines: { 'shop.test': { products: before } } });
   const [result] = run(...after);
   assert.equal(result.isBaseline, true);
   assert.equal(result.hasAlerts, false);
