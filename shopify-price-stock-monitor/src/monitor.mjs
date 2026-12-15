@@ -362,6 +362,7 @@ export async function runMonitor(config) {
         mode: 'catalog_only',
         storeDomain,
         capturedAt,
+        ...(config.collectionHandle ? { collectionHandle: config.collectionHandle } : {}),
         runId: run.id,
         runStatus: run.status,
         maxProductsPerStore,

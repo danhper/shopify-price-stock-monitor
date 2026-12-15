@@ -6,7 +6,20 @@ Track the price and availability of **each size and color** on a public Shopify 
 
 **Want to check a storefront first?** [Connect the free SiteLens MCP server](mcp/README.md#connect-sitelens) and ask `audit_domain` for visible Shopify markers, key pages and email DNS. The repository includes client setup examples. SiteLens runs at `https://signalbeam.dev/mcp` and needs no API key.
 
-## Try it offline
+## Compare two exports without a token
+
+[Shopify Variant Watch](skills/shopify-variant-watch/SKILL.md) is a free agent skill that works offline. Give it two dated JSON exports and optionally a list of exact store and variant IDs. It reports price changes, restocks and sold-out variants. Missing observations get their own status. It never contacts stores or starts a paid run.
+
+From this repository’s root, try the fictional sample with Node.js 22 or newer.
+
+```sh
+cd skills/shopify-variant-watch
+node scripts/compare.mjs assets/before.json assets/after.json --watch assets/watch.json
+```
+
+For an agent, install the [skill directory](skills/shopify-variant-watch) or copy it into your client’s skills folder. Try asking “Which variants dropped in price and came back in stock? Show me the ones the second export missed.”
+
+## Try the monitor offline
 
 Use Node.js 22 or newer. No dependencies, tokens, network access or spending for these two commands.
 

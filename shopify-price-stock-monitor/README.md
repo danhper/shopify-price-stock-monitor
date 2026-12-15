@@ -44,6 +44,10 @@ node src/monitor.mjs --stores example.com --max-products 25
 - Set `--snapshot-dir` or `SNAPSHOT_DIR` to choose where to keep snapshots locally. The default is `snapshots`.
 - Set `SLACK_WEBHOOK_URL` or `DISCORD_WEBHOOK_URL` to receive alerts.
 
+## Check a saved pair
+
+Use [Shopify Variant Watch](../skills/shopify-variant-watch/SKILL.md) for a free comparison of two dated snapshots. It works on the current `products` section of each file. Save a copy of the earlier snapshot before you refresh the monitor. You can restrict the report to exact variant IDs, including targets missing from both files. It never sends an alert or starts a live check.
+
 ## How the baseline works
 
 A successful check reaching the product limit is a **sample**. For example, 25 products at the exact $0.02 ceiling can use the entire budget. The first check saves those products, and later checks report price and stock changes for products observed in consecutive checks. Product order and sample membership can change. Samples keep any previous complete catalog available for future complete comparisons.

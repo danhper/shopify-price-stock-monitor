@@ -232,6 +232,7 @@ test('two exact-$0.02 CLI checks persist a scoped sample and notify only observe
   const firstSnapshot = JSON.parse(await readFile(scoped, 'utf8'));
   assert.equal(firstSnapshot.incomplete, true);
   assert.equal(firstSnapshot.productCount, 25);
+  assert.equal(firstSnapshot.collectionHandle, 'spring');
 
   const after = [product(1, 64), ...before.slice(1, 24), product(26)];
   const second = await check(directory, fixture(after, exhausted, { id: 'next-run' }), [], env);
