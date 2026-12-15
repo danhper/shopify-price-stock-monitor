@@ -50,10 +50,20 @@ When a shop has more products than your limit, the sample can change. The monito
 
 - **One spreadsheet** — Open [the Apify example](https://apify.com/danhper/shopify-store-intelligence/examples/shopify-products-catalog-export), set the URL and product cap, then download **CSV by SKU**. A store can omit SKUs or restrict its catalog.
 - **Daily changes** — Use [the CLI or GitHub Actions](shopify-price-stock-monitor/). Catalog additions and removals require complete checks and a drop of no more than 40% from the last complete catalog. Storefront availability does not give exact inventory levels.
-- **n8n and Slack** — Import [the Shopify workflow](n8n/shopify-price-stock-alerts.json), set an HTTP Header Auth credential and choose a channel. The workflow compares only observed products. Use the CLI for removal detection or large catalogs.
+- **n8n and Slack** — [Set up daily alerts](#n8n-setup-and-charges) for a small sample of products.
 - **Local development** — Run `node --test tests/*.test.mjs` from the inner directory.
 
 Use only public sources you have permission to monitor. Keep tokens, store lists and catalog snapshots private.
+
+### n8n setup and charges
+
+To test the alert rules with the included catalogs, run `node --test shopify-price-stock-monitor/tests/n8n-alerts.test.mjs` from this repository’s root. The local test reads the template and runs its comparison code without contacting Slack, Apify or a store. The sample produces three alerts across two variants.
+
+1. Import the [inactive workflow](n8n/shopify-price-stock-alerts.json). In **Run Shopify Catalog Export**, select a Header Auth credential with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`.
+2. Replace the sample store, keep `inStockOnly` off and check both limits. The default is 100 products per store with a [shared Apify cap](https://docs.apify.com/api/v2/actor-run-sync-get-dataset-items-post) of `maxTotalChargeUsd=0.08` in the request URL. That allows up to $2.40 in product charges for 30 runs at the base rate. Check platform costs and inspect Apify Runs before retrying a timeout.
+3. Choose a Slack credential and channel. Check the daily schedule and time zone before publishing. **Manual tests can incur charges and do not save the baseline.** [n8n saves static data](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/) after successful triggered runs. The first scheduled sample for each store starts silently.
+
+The workflow matches store, product ID and variant ID in consecutive samples. Price alerts require a change of at least 0.01 in the same known currency. Stock alerts require two explicit availability values. A gap breaks the comparison. “First seen” means the product was absent from the last 500 remembered IDs. The template compares up to 500 products per store. A capped sample can include older products. Use the CLI for larger catalogs or removal checks.
 
 ### Other tools
 
