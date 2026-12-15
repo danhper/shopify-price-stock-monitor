@@ -63,6 +63,22 @@ async function files(t) {
   };
 }
 
+test('keeps display labels for sizes and colors without treating their text as an ID', async (t) => {
+  const input = await files(t);
+  const before = [product(BEFORE, [{...variant(31, 80, false), title: ' Olive / M\n ' }])];
+  const after = [product(AFTER, [
+    {...variant(31, 64, true), title: 'Green / Medium'},
+    {...variant(32, 80, false), title: 'Olive / M'},
+  ])];
+  const {variants} = await input.compare(before, after);
+  assert.equal(variants.length, 2);
+  assert.equal(variants[0].before.variantTitle, 'Olive / M');
+  assert.equal(variants[0].after.variantTitle, 'Green / Medium');
+  assert.deepEqual(variants[0].changes, ['price_drop', 'restock']);
+  assert.equal(variants[1].status, 'not_observed');
+  assert.equal(variants[1].before, null);
+});
+
 test('joins exact variant and store pairs and reports only supported observed changes', async (t) => {
   const input = await files(t);
   const before = [
@@ -89,6 +105,7 @@ test('joins exact variant and store pairs and reports only supported observed ch
   assert.deepEqual(first.before, {
     observedAt: '2025-01-01T00:00:00.000Z',
     sku: 'SKU-5',
+    variantTitle: null,
     productTitle: 'Everyday Shoe',
     sourceUrl: 'https://www.alpha.example/products/everyday-shoe?variant=5',
     price: 11,

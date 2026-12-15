@@ -216,6 +216,7 @@ function snapshot(input, name, countRecords) {
         observation: {
           observedAt,
           sku: label(variant.sku, 96),
+          variantTitle: label(variant.title, 160),
           productTitle,
           sourceUrl: handle === null ? null : `https://${host}/products/${handle}?variant=${id}`,
           price: price(variant.price),

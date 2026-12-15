@@ -8,6 +8,8 @@ Track the price and availability of **each size and color** on a public Shopify 
 
 ## Compare two exports without a token
 
+[Try an example in your browser](https://signalbeam.dev/shopify-variant-watch?source=github). Select **Try the sample** to see an olive shirt come back in stock at a lower price. To use your own data, choose two JSON exports for the same store, market and collection. Filter by a product link with a variant ID or a pair like `demo.example,31`. Download the changes as a CSV or JSON report. Files and watchlists stay on your device.
+
 [Shopify Variant Watch](skills/shopify-variant-watch/SKILL.md) is a free agent skill that works offline. Give it two dated JSON exports and optionally a list of exact store and variant IDs. It reports price changes, restocks and sold-out variants. Missing observations get their own status. It never contacts stores or starts a paid run.
 
 You can also [download the standalone ZIP](https://signalbeam.dev/.well-known/agent-skills/shopify-variant-watch.zip). See the MIT terms for the [comparison skill](skills/shopify-variant-watch/LICENSE) and the [monitor](shopify-price-stock-monitor/LICENSE).
