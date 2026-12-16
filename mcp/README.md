@@ -22,7 +22,10 @@ For clients using `mcpServers` and remote URLs, merge this entry into the existi
 }
 ```
 
-Reconnect and look for `audit_domain`. Try `{"domain":"signalbeam.dev"}` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
+Reconnect and try `{"domain":"signalbeam.dev"}` with either tool.
+
+- Use `research_company` to [preview one company](https://signalbeam.dev/company-research?source=github). Ask for a name, a description and the pricing, careers, docs and blog links found on the homepage. Cite the source and check time. Names are hints. Skip unavailable results and keep missing fields empty.
+- Use `audit_domain` and ask the assistant to cite the evidence for each technology. If you are checking a store, ask which markers suggest Shopify. Missing markers are inconclusive. The free audit checks the website and leaves product and stock monitoring to the separate [Shopify monitor](../shopify-price-stock-monitor/README.md).
 
 [Website audit guide](https://signalbeam.dev/docs?source=github#mcp) · [Preview a store](https://signalbeam.dev/shopify-checker?source=github) · [Website research in n8n](https://github.com/danhper/company-hiring-signals/tree/main/workflows/company-research)
 
@@ -32,7 +35,7 @@ Connect over Streamable HTTP. Both servers are read-only and require no API key.
 
 | Service | Endpoint | Tools |
 | --- | --- | --- |
-| [SiteLens website checks](https://signalbeam.dev/docs?source=github#mcp) | `https://signalbeam.dev/mcp` | `audit_domain` checks visible technology, important pages and email DNS. A DNS record does not prove inbox delivery. |
+| [SiteLens website checks](https://signalbeam.dev/docs?source=github#mcp) | `https://signalbeam.dev/mcp` | `research_company` returns a sourced homepage profile. `audit_domain` checks visible technology, important pages and email DNS. A DNS record does not prove inbox delivery. |
 | [Hiring careers directory](https://hiring.signalbeam.dev/#api) | `https://hiring.signalbeam.dev/mcp` | `find_careers_pages` resolves 1 to 20 bare public employer domains to reviewed careers links (`name`, `provider`, `boardUrl`). Shared job listings and opening counts are paused (`hiringCountsAvailable: false`). |
 
 ## Add Hiring Signals or use a desktop bridge
