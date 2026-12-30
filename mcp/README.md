@@ -1,5 +1,7 @@
 # SiteLens website checks and Hiring Directory for MCP clients
 
+For automatic discovery, read the [SiteLens catalog](https://signalbeam.dev/.well-known/ai-catalog.json) or the [Careers Directory catalog](https://hiring.signalbeam.dev/.well-known/ai-catalog.json). Each has one entry that points to a server card on the same host. The card and the MCP handshake report the registered name (`dev.signalbeam/sitelens` or `dev.signalbeam/hiring-signals`). Existing local aliases still work. Connect clients to `/mcp` and use `/mcp/server-card` only for metadata.
+
 ## Connect SiteLens
 
 Check one public website for visible technology, email DNS, key pages and discovery files. Add a **Streamable HTTP** server at `https://signalbeam.dev/mcp`. Leave authentication blank. This repository contains client examples for the hosted service.
