@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { compareFiles } from '../../skills/shopify-variant-watch/scripts/compare.mjs';
 
 const BEFORE = '2025-01-01T00:00:00Z';
@@ -62,6 +64,30 @@ async function files(t) {
     },
   };
 }
+
+test('a linked skill runs from the caller’s directory and stays quiet on import', async (t) => {
+  const { directory: cwd } = await files(t);
+  const skill = fileURLToPath(new URL('../../skills/shopify-variant-watch/', import.meta.url));
+  const alias = 'linked skill';
+  await symlink(skill, join(cwd, alias), 'junction');
+  const cli = join(alias, 'scripts', 'compare.mjs');
+  const asset = name => join(alias, 'assets', name + '.json');
+  const run = (...args) => spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  const sample = run(cli, asset('before'), asset('after'), '--watch', asset('watch'));
+  assert.equal(sample.status, 0, sample.stderr);
+  const { variants, summary } = JSON.parse(sample.stdout);
+  assert.equal(summary.watchedPairs, 5);
+  assert.deepEqual(variants.find(v => v.variantId === 31).changes, ['price_drop', 'restock']);
+  assert.deepEqual(variants.find(v => v.variantId === 34).reviewReasons, ['absent_after']);
+
+  const missing = run(cli);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /Usage:/);
+  const imported = run('--input-type=module', '-e', "await import('./linked skill/scripts/compare.mjs')", 'nonexistent');
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, '');
+  assert.equal(imported.stderr, '');
+});
 
 test('keeps display labels for sizes and colors without treating their text as an ID', async (t) => {
   const input = await files(t);
