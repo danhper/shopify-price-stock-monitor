@@ -15,7 +15,7 @@ node src/monitor.mjs --demo
 node src/monitor.mjs --stores demo.signalbeam.example --max-products 10 --dry-run
 ```
 
-Use `--dry-run` to preview the exact input before spending anything. Unknown or repeated flags stop before any request. The CLI removes paths, query parameters and fragments from store URLs. If you include a path, the report shows a warning without repeating it.
+Use `--dry-run` to preview the exact input before spending anything. Unknown or repeated flags stop before any request. Supply a domain or the final HTTPS root for each store. A path, port, query, fragment or empty entry stops the whole check before a run or a snapshot update.
 
 The offline demo shows a fictional price drop and restock. The dry run previews the separate ten-product Actor example with zero paid events. The CLI accepts `demo.signalbeam.example` and its `demo.signalbeam.dev` alias only in previews. Keep them separate from live stores. Neither command needs a token, starts a run, sends alerts or saves a baseline.
 
@@ -36,7 +36,9 @@ Check the Actor's current rates and your plan's platform charges before enabling
 
 ## Run a live check
 
-Choose a public HTTPS storefront you own or have permission to monitor. Follow its website and API terms. Set `STORE_URLS` to its final storefront domain and preview the spending ceiling first.
+Live checks require written permission from Shopify and each merchant for this service to access the chosen public sources automatically and for your planned data use. Review the [Shopify terms](https://www.shopify.com/legal/terms), [API terms](https://www.shopify.com/legal/api-terms) and store terms. Ownership, a public page or an allowed robots rule alone is insufficient. This tool makes unsigned requests. Never supply cookies, signatures or private links.
+
+Set `STORE_URLS` to the final HTTPS roots and preview the spending ceiling. Use the exact host, including `www` if applicable. Redirects to another origin stop the check.
 
 ```sh
 node src/monitor.mjs --max-products 25 --dry-run
@@ -45,10 +47,11 @@ node src/monitor.mjs --max-products 25 --dry-run
 To start a **paid** check, set `APIFY_TOKEN` privately using [Apify token settings](https://console.apify.com/settings/integrations). The following command costs up to $0.02 per store in product charges.
 
 ```sh
-node src/monitor.mjs --max-products 25
+node src/monitor.mjs --max-products 25 --authorized-sources
 ```
 
-- Set `--stores` or `STORE_URLS` to a comma-separated list of storefront URLs.
+- Pass `--authorized-sources` or set `SHOPIFY_AUTHORIZED_SOURCES` to `true` only after confirming those permissions for the entire list. This sends `authorizedSources` to the Actor. It cannot grant or verify permission. Clear it whenever the scope changes.
+- Set `--stores` or `STORE_URLS` to a comma-separated list of domains or HTTPS roots.
 - Set `--max-products` or `MAX_PRODUCTS_PER_STORE` to the product limit for each store. The default is 100.
 - Set `--collection` or `COLLECTION_HANDLE` to monitor the same Shopify collection handle on each selected store. Each storefront and collection scope has its own baseline.
 - Set `--snapshot-dir` or `SNAPSHOT_DIR` to choose where to keep snapshots locally. The default is `snapshots`.
@@ -70,7 +73,7 @@ Delivery occurs before baselines advance. If a webhook fails after another chann
 
 ## Storefront and currency
 
-Use the authorized store’s domain or HTTPS URL. The check uses the root catalog. A product link or a path such as `/en-gb` cannot narrow the check to a single product or market. Use `--collection` for a collection. Confirm the same market for both checks, since stores can vary prices by location even within one currency.
+Product links and market paths such as `/en-gb` are rejected. For a single collection, supply just the handle with `--collection`. Otherwise the check uses the root catalog. Confirm the same market for both checks, since stores can vary prices by location even within one currency.
 
 A price alert requires two nonnegative prices and matching three-letter currency codes. When either code is missing or changes, each store’s JSON report shows how many variant comparisons it skipped in `diff.summary.priceComparisonsSkippedCurrency`. The monitor still reports changes between explicit in-stock and sold-out values.
 
@@ -78,7 +81,7 @@ A price alert requires two nonnegative prices and matching three-letter currency
 
 1. Use the template to make a **private** copy. Open **Daily Shopify Price & Stock Monitor** and run it with **live** unchecked to try the offline demo.
 2. In **Settings → Secrets and variables → Actions**, add `APIFY_TOKEN` as a secret. Add the optional notification URLs as secrets.
-3. Set the repository variable `SHOPIFY_STORE_URLS` to authorized stores only. Choose `MAX_PRODUCTS_PER_STORE` and optionally `COLLECTION_HANDLE`. The default 100-product limit costs up to $0.08 per store per live run.
+3. Set the repository variable `SHOPIFY_STORE_URLS` to authorized stores only. Choose `MAX_PRODUCTS_PER_STORE` and optionally `COLLECTION_HANDLE`. Once you have the written permissions above, set the repository variable `SHOPIFY_AUTHORIZED_SOURCES` to `true`. The default 100-product limit costs up to $0.08 per store per live run.
 4. Use **Run workflow** on the default branch with **live** checked. Verify the spending limit in the job log and confirm that a complete or sampled baseline was saved.
 5. Set `ENABLE_DAILY_MONITOR` to true to opt into a new paid check every day at 09:00 UTC. Set it to false to stop future scheduled checks. GitHub runner and cache allowances depend on your plan.
 

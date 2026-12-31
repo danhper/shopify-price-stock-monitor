@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Try a fictional catalog\n\nIn **Run Shopify Catalog Export**, select a Header Auth credential with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`. The default Apify request returns ten synthetic products with zero paid Actor events. It saves no baseline and sends no Slack alerts. Check any platform fees.\n\n## Configure paid checks\n\n1. Replace the demo URL with one public HTTPS store you have permission to monitor. Follow site and API terms. Keep `inStockOnly` off.\n2. Review both limits. At $0.0008 per product, 10 products cost up to $0.008 per run ($0.24 for 30). The URL sets a shared $0.01 cap. **Manual live tests can incur charges** and do not save history.\n3. Select a Slack credential and channel. Check the schedule and time zone before publishing.\n\nThe first scheduled live check saves a baseline. Later checks compare matching IDs in consecutive samples. Missing variants never imply a stock change.",
+        "content": "## Try a fictional catalog\n\nIn **Run Shopify Catalog Export**, select a Header Auth credential with `Authorization` set to `Bearer YOUR_APIFY_TOKEN`. The default Apify request returns ten synthetic products with zero paid Actor events. It saves no baseline and sends no Slack alerts. Check any platform fees.\n\n## Configure paid checks\n\n1. Obtain written permission from Shopify and the merchant for automated access and your data use. Only then enter the final HTTPS root and set `authorizedSources` to `true`. Keep `inStockOnly` off.\n2. Review both limits. At $0.0008 per product, 10 products cost up to $0.008 per run ($0.24 for 30). The URL sets a shared $0.01 cap. **Manual live tests can incur charges** and do not save history.\n3. Select a Slack credential and channel. Check the schedule and time zone before publishing.\n\nThe first scheduled live check saves a baseline. Later checks compare matching IDs in consecutive samples. Missing variants never imply a stock change.",
         "height": 570,
         "width": 560
       },
@@ -42,7 +42,7 @@
         "url": "https://api.apify.com/v2/acts/danhper~shopify-store-intelligence/run-sync-get-dataset-items?timeout=120&maxTotalChargeUsd=0.01&restartOnError=false",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "{\n  \"storeUrls\": [\n    \"https://demo.signalbeam.example\"\n  ],\n  \"mode\": \"catalog_only\",\n  \"maxProductsPerStore\": 10,\n  \"inStockOnly\": false,\n  \"includeFullDescription\": false\n}",
+        "jsonBody": "{\n  \"storeUrls\": [\n    \"https://demo.signalbeam.example\"\n  ],\n  \"mode\": \"catalog_only\",\n  \"authorizedSources\": false,\n  \"maxProductsPerStore\": 10,\n  \"inStockOnly\": false,\n  \"includeFullDescription\": false\n}",
         "options": {
           "timeout": 150000
         },

@@ -29,7 +29,7 @@ const MAX_STATUS_READS = 5;
 
 function parseArgs(argv) {
   const args = Object.create(null);
-  const booleans = new Set(['dry-run', 'notify-on-no-changes']);
+  const booleans = new Set(['dry-run', 'notify-on-no-changes', 'authorized-sources']);
   const values = new Set(['stores', 'collection', 'max-products', 'snapshot-dir']);
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -57,6 +57,9 @@ function booleanSetting(value, name) {
 }
 
 export function normalizeStoreDomain(raw) {
+  // Reject paths and credentials before URL parsing can erase evidence of them.
+  if (typeof raw !== 'string' || /[\p{Cc}\p{Cf}]/u.test(raw) ||
+      !/^(?:https:\/\/)?[^\s\\/:?#@%]+\/?$/i.test(raw.trim())) return null;
   const trimmed = String(raw ?? '').trim();
   if (!trimmed || (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:\/\//i.test(trimmed))) return null;
   try {
@@ -261,13 +264,15 @@ async function postWebhook(url, payload, label) {
 export function buildConfig(argv, env) {
   const cli = parseArgs(argv);
   const rawStores = cli.stores ?? env.STORE_URLS ?? '';
-  const storeUrls = rawStores.split(',').map((store) => store.trim()).filter(Boolean);
+  const storeUrls = rawStores === '' ? [] : rawStores.split(',');
   const maxProductsPerStore = Number(cli['max-products'] ?? env.MAX_PRODUCTS_PER_STORE ?? '100');
   if (!Number.isInteger(maxProductsPerStore) || maxProductsPerStore < 1 || maxProductsPerStore > 10000) {
     throw new Error('Set --max-products to an integer from 1 to 10000.');
   }
-  const collectionHandle = (cli.collection ?? env.COLLECTION_HANDLE ?? '').trim() || undefined;
-  if (collectionHandle && !collectionHandle.replace(/^\/+|\/+$/g, '')) {
+  const rawCollection = cli.collection ?? env.COLLECTION_HANDLE ?? '';
+  const collectionHandle = rawCollection.trim() || undefined;
+  if (rawCollection && (/[\p{Cc}\p{Cf}]/u.test(rawCollection) || !collectionHandle ||
+      !/^[\p{L}\p{M}\p{N}_-]+$/u.test(collectionHandle))) {
     throw new Error('Set --collection to a Shopify collection handle.');
   }
 
@@ -281,6 +286,7 @@ export function buildConfig(argv, env) {
     discordWebhookUrl: (env.DISCORD_WEBHOOK_URL ?? '').trim() || null,
     notifyOnNoChanges: booleanSetting(cli['notify-on-no-changes'] ?? env.NOTIFY_ON_NO_CHANGES, 'notify-on-no-changes'),
     dryRun: booleanSetting(cli['dry-run'] ?? env.DRY_RUN, 'dry-run'),
+    authorizedSources: booleanSetting(cli['authorized-sources'] ?? env.SHOPIFY_AUTHORIZED_SOURCES, 'authorized-sources'),
   };
 }
 
@@ -290,10 +296,10 @@ export async function runMonitor(config) {
   }
 
   const storeByDomain = new Map();
-  let strippedNonRootPath = false;
-  for (const url of config.storeUrls) {
-    const domain = normalizeStoreDomain(url);
-    if (!domain) throw new Error('Provide valid storefront domains or HTTPS URLs in --stores.');
+  for (const raw of config.storeUrls) {
+    const domain = normalizeStoreDomain(raw);
+    if (!domain) throw new Error('Use only domains or HTTPS roots in --stores. For a collection, supply its handle via --collection.');
+    const url = raw.trim();
     if (domain === SAMPLE_STORE || domain === SAMPLE_ALIAS) {
       storeByDomain.set(SAMPLE_STORE, `https://${SAMPLE_STORE}`);
       continue;
@@ -301,20 +307,12 @@ export async function runMonitor(config) {
     if (/(^|\.)(allbirds\.com|signalbeam\.dev|example)$/.test(domain)) {
       throw new Error('This domain is unavailable for monitoring. Use --demo or choose a permitted storefront.');
     }
-    // The Actor only needs a storefront. Never forward or print a private
-    // product path, signed query or fragment from a pasted URL.
     const scheme = /^https?:\/\//i.test(url);
     const parsed = new URL(scheme ? url : 'https://' + url);
-    if (parsed.pathname !== '/' && parsed.pathname !== '') {
-      strippedNonRootPath = true;
-    }
     if (!storeByDomain.has(domain)) {
       storeByDomain.set(domain, scheme ? parsed.origin : parsed.hostname);
     }
   }
-  const warnings = strippedNonRootPath
-    ? ['Non-root storefront paths were stripped. The check covers the store catalog or the specified collection. It cannot select a region or an individual product by URL.']
-    : [];
   const storeDomains = [...storeByDomain.keys()];
   const sample = storeByDomain.has(SAMPLE_STORE);
   if (sample && storeDomains.length > 1) throw new Error('Keep the synthetic example separate from live stores.');
@@ -325,6 +323,7 @@ export async function runMonitor(config) {
   const totalProductLimit = storeDomains.length * maxProductsPerStore;
   const actorInput = {
     storeUrls: [...storeByDomain.values()],
+    ...(config.authorizedSources === true && !sample ? { authorizedSources: true } : {}),
     mode: 'catalog_only',
     maxProductsPerStore,
     inStockOnly: false,
@@ -342,11 +341,13 @@ export async function runMonitor(config) {
       ...(sample ? { synthetic: true } : {}),
       note: sample
         ? 'Fictional catalog with no paid Actor events. No Apify run was started.'
-        : 'Dry run enabled. No Apify run was started.',
+        : 'No Apify run was started. Live checks require written permission from Shopify and each store and the --authorized-sources confirmation.',
       actorInput,
       estimatedMaxCostUsd: maxCharge,
-      ...(warnings.length > 0 ? { warnings } : {}),
     };
+  }
+  if (config.authorizedSources !== true) {
+    throw new Error('Use --authorized-sources only with written permission from Shopify and each store for automated access and your data use. Preview for free with --dry-run.');
   }
   if (!config.apifyToken) {
     throw new Error('Missing APIFY_TOKEN. Use --dry-run for a free cost preview or get a token at https://console.apify.com/settings/integrations');
@@ -451,7 +452,6 @@ export async function runMonitor(config) {
       productChargeLimitReached: summary.productChargeLimitReached,
       estimatedProductEventCostUsd: summary.productsPushed * 8 / 10_000,
       totalProductsFetched: summary.productsPushed,
-      ...(warnings.length > 0 ? { warnings } : {}),
       stores: results.map(({ report }) => report),
     };
   } catch (error) {
