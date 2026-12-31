@@ -109,6 +109,7 @@ async function check(directory, mock, cli = [], env = {}) {
       stdio: ['ignore', stdoutFile.fd, stderrFile.fd],
       env: {
         APIFY_TOKEN: 'synthetic-test-token',
+        SHOPIFY_AUTHORIZED_SOURCES: 'true',
         STORE_URLS: example,
         MAX_PRODUCTS_PER_STORE: '25',
         SNAPSHOT_DIR: directory,
@@ -152,9 +153,14 @@ test('demo and cost preview work offline', async () => {
   assert.equal(result.estimatedMaxCostUsd, 0.032);
   assert.deepEqual(result.actorInput.storeUrls, ['https://www.example.org', 'example.com']);
   assert.equal(result.actorInput.collectionHandle, 'sale');
+  assert.equal(Object.hasOwn(result.actorInput, 'authorizedSources'), false);
   assert.throws(() => buildConfig(['--max-products', '0'], {}));
   assert.throws(() => buildConfig(['--max-products', '2.1'], {}));
   assert.throws(() => buildConfig(['--collection', '/'], {}));
+  for (const invalid of ['../sale', '/sale/', 'items?all', 'men/sale', 'sale#x', 'sale\n']) {
+    assert.throws(() => buildConfig(['--collection', invalid], {}), /collection/);
+  }
+  assert.equal(buildConfig(['--collection', 'frühjahr-2'], {}).collectionHandle, 'frühjahr-2');
 });
 
 test('the fictional comparison and both Actor sample names never start runs or send alerts', async (t) => {
@@ -174,6 +180,7 @@ test('the fictional comparison and both Actor sample names never start runs or s
     const report = JSON.parse(result.stdout);
     assert.equal(report.synthetic, true);
     assert.equal(report.estimatedMaxCostUsd, 0);
+    assert.equal(Object.hasOwn(report.actorInput, 'authorizedSources'), false);
     assert.deepEqual(report.actorInput.storeUrls, ['https://demo.signalbeam.example']);
   }
 });
@@ -227,13 +234,29 @@ test('ambiguous flags cannot silently trigger a paid run', async (t) => {
   const preview = await check(directory, fixture([]), [
     '--dry-run=true', '--stores=https://example.org/private?ref=hidden#tab,example.com/cart?user=secret',
   ]);
-  assert.equal(preview.status, 0);
+  assert.equal(preview.status, 1);
   assert.equal(preview.requests.length, 0);
-  const previewReport = JSON.parse(preview.stdout);
-  assert.deepEqual(previewReport.actorInput.storeUrls, ['https://example.org', 'example.com']);
-  assert.equal(previewReport.warnings.length, 1);
-  assert.match(previewReport.warnings[0], /Non-root storefront paths were stripped/);
-  assert.doesNotMatch(preview.stdout, /private|hidden|secret|example\.org\/|example\.com\//);
+  assert.match(preview.stderr, /root/);
+  assert.doesNotMatch(preview.stdout + preview.stderr, /private|hidden|secret|example\.org\/|example\.com\//);
+});
+
+test('live checks need explicit authorization and a preview does not grant it', async (t) => {
+  const directory = await setup(t);
+  for (const [setting, flags] of [
+    [undefined, []], ['', []], ['false', []], ['1', []], ['yes', []], ['true', ['--authorized-sources=false']],
+  ]) {
+    const result = await check(directory, fixture([]), flags, { SHOPIFY_AUTHORIZED_SOURCES: setting });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /authorized-sources/);
+    assert.deepEqual(result.requests, []);
+  }
+  const unconfirmed = await check(directory, fixture([]), ['--dry-run'], { SHOPIFY_AUTHORIZED_SOURCES: '' });
+  assert.equal(unconfirmed.status, 0);
+  assert.equal(Object.hasOwn(JSON.parse(unconfirmed.stdout).actorInput, 'authorizedSources'), false);
+  assert.deepEqual(unconfirmed.requests, []);
+  const confirmed = await check(directory, fixture(products(25), exhausted), ['--authorized-sources'], { SHOPIFY_AUTHORIZED_SOURCES: '' });
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.equal(confirmed.requests[0].body.authorizedSources, true);
 });
 
 test('a ceiling below the Actor minimum fails before any paid start', async (t) => {
@@ -271,6 +294,7 @@ test('two exact-$0.02 CLI checks persist a scoped sample and notify only observe
   assert.equal(params.get('restartOnError'), 'false');
   assert.deepEqual(start.body, {
     storeUrls: [example],
+    authorizedSources: true,
     mode: 'catalog_only',
     maxProductsPerStore: 25,
     collectionHandle: 'spring',
@@ -497,22 +521,31 @@ test('an incomplete v1 baseline from a failed page does not produce alerts', asy
   assert.equal(reportFrom(result).stores[0].diff.isBaseline, true);
 });
 
-test('non-root storefront paths warn privately in dry-run and live JSON without leaking path, query, or input', async (t) => {
+test('a non-root link cannot expand scope, expose a secret or change a saved snapshot', async (t) => {
   const directory = await setup(t);
-  const cleanPreview = await check(directory, fixture([]), ['--dry-run', '--stores=https://example.org/']);
+  const cleanPreview = await check(directory, fixture([]), ['--dry-run', '--stores=https://example.org/'], { SHOPIFY_AUTHORIZED_SOURCES: '' });
   assert.equal(cleanPreview.status, 0);
-  assert.equal(JSON.parse(cleanPreview.stdout).warnings, undefined);
+  assert.deepEqual(JSON.parse(cleanPreview.stdout).actorInput.storeUrls, ['https://example.org']);
+  const file = path.join(directory, example + '.json');
+  const saved = JSON.stringify({ products: products(25) });
+  await writeFile(file, saved);
+  for (const raw of [
+    'https://example.org/products/shoe?token=secret', 'example.org/en-gb?market=uk#top', 'example.org/collections/sale',
+    'example.org/..', 'example.org#', 'example.org?', 'example.org:443/', 'example.org\\', 'example.org/%2e',
+    '%65xample.org', 'example.org\n', 'example.org,', ',example.org', 'example.org, ,example.com',
+    'demo.signalbeam.example/discount', 'https://example.org,example.com/hidden',
+  ]) {
+    const result = await check(directory, fixture(products(25), exhausted), [], { STORE_URLS: raw });
+    assert.equal(result.status, 1, raw);
+    assert.deepEqual(result.requests, []);
+    assert.match(result.stderr, /root/);
+    assert.doesNotMatch(result.stdout + result.stderr, /en-gb|hidden|products\/shoe|secret|example\.org/i);
+    assert.equal(await readFile(file, 'utf8'), saved);
+  }
+});
 
-  const localizedPreview = await check(directory, fixture([]), [
-    '--dry-run',
-    '--stores=https://example.org/en-gb?market=uk#top',
-  ]);
-  assert.equal(localizedPreview.status, 0);
-  const dryReport = JSON.parse(localizedPreview.stdout);
-  assert.deepEqual(dryReport.actorInput.storeUrls, ['https://example.org']);
-  assert.equal(dryReport.warnings.length, 1);
-  assert.doesNotMatch(JSON.stringify(dryReport.warnings), /en-gb|market|uk|top|example\.org/);
-
+test('missing currency suppresses price changes while keeping restock alerts', async (t) => {
+  const directory = await setup(t);
   const baseline = products(25).map((item) => ({ ...item, currency: null }));
   baseline[0].variants[0].available = false;
   await writeFile(path.join(directory, example + '.json'), JSON.stringify({ products: baseline }));
@@ -520,10 +553,8 @@ test('non-root storefront paths warn privately in dry-run and live JSON without 
   current[0].variants[0].price = 50;
   current[0].variants[0].available = true;
 
-  const live = await check(directory, fixture(current, exhausted), ['--stores=https://example.org/products/shoe?token=secret']);
+  const live = await check(directory, fixture(current, exhausted), ['--stores=https://example.org/']);
   const liveReport = reportFrom(live);
-  assert.equal(liveReport.warnings.length, 1);
-  assert.doesNotMatch(live.stdout, /products\/shoe|token|secret/);
   assert.equal(liveReport.stores[0].diff.summary.priceDrops, 0);
   assert.equal(liveReport.stores[0].diff.summary.restocks, 1);
   assert.equal(liveReport.stores[0].diff.summary.priceComparisonsSkippedCurrency, 25);

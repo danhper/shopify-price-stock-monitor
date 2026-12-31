@@ -45,6 +45,7 @@ test('the inactive template caps a catalog-only run and routes just alerts to Sl
   assert.equal(url.searchParams.has('token'), false);
   assert.equal(http.parameters.genericAuthType, 'httpHeaderAuth');
   assert.equal(body.mode, 'catalog_only');
+  assert.equal(body.authorizedSources, false);
   assert.equal(body.inStockOnly, false);
   assert.deepEqual(body.storeUrls, ['https://demo.signalbeam.example']);
   assert.equal(body.maxProductsPerStore, 10);

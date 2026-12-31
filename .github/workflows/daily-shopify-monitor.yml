@@ -45,12 +45,14 @@ jobs:
       - name: Check live configuration and show the spending limit
         if: github.event_name == 'schedule' || inputs.live
         env:
+          SHOPIFY_AUTHORIZED_SOURCES: ${{ vars.SHOPIFY_AUTHORIZED_SOURCES }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           test "$PRIVATE_REPO" = true || { echo 'Use a private repository for real snapshots.'; exit 1; }
           test "$RUN_ATTEMPT" = 1 || { echo 'Check the prior Apify run before starting a fresh paid check with Run workflow.'; exit 1; }
           node src/monitor.mjs --dry-run
+          test "$SHOPIFY_AUTHORIZED_SOURCES" = true || { echo 'Written permissions required. See live check setup.'; exit 1; }
       - uses: actions/cache/restore@v4
         if: github.event_name == 'schedule' || inputs.live
         with:
@@ -61,6 +63,7 @@ jobs:
         id: live_check
         if: github.event_name == 'schedule' || inputs.live
         env:
+          SHOPIFY_AUTHORIZED_SOURCES: ${{ vars.SHOPIFY_AUTHORIZED_SOURCES }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
