@@ -23,7 +23,6 @@ function product(scrapedAt, variants, fields = {}) {
     handle: 'everyday-shoe',
     title: 'Everyday Shoe',
     productTitle: 'Everyday Shoe',
-    url: 'https://other.example/products/avoid?look=here',
     descriptionText: 'DESCRIPTION_THAT_MUST_NOT_APPEAR',
     currency: 'USD',
     scrapedAt,
@@ -108,7 +107,7 @@ test('keeps display labels for sizes and colors without treating their text as a
 test('joins exact variant and store pairs and reports only supported observed changes', async (t) => {
   const input = await files(t);
   const before = [
-    product(BEFORE, [variant(5, 11, false), variant(7), variant(12), variant(15)], { storeDomain: 'WWW.Alpha.example.' }),
+    product(BEFORE, [variant(5, 11, false), variant(7), variant(12), variant(15)], { storeDomain: 'Alpha.example.' }),
     product(BEFORE, [variant(5), variant(17)], { storeDomain: 'beta.example' }),
     { recordType: 'store_profile', contacts: { emails: ['PRIVATE_PROFILE_DATA'] } },
   ];
@@ -133,7 +132,7 @@ test('joins exact variant and store pairs and reports only supported observed ch
     sku: 'SKU-5',
     variantTitle: null,
     productTitle: 'Everyday Shoe',
-    sourceUrl: 'https://www.alpha.example/products/everyday-shoe?variant=5',
+    sourceUrl: 'https://alpha.example/products/everyday-shoe?variant=5',
     price: 11,
     currency: 'USD',
     available: false,
@@ -147,6 +146,71 @@ test('joins exact variant and store pairs and reports only supported observed ch
   assert.equal(report.coverage.before.completeness, 'unknown');
   assert.doesNotMatch(JSON.stringify(report), /DESCRIPTION_THAT_MUST_NOT_APPEAR|PRIVATE_PROFILE_DATA|other\.example/);
   assert.deepEqual(report, await input.compare([...before].reverse(), [...after].reverse(), [...watch].reverse()));
+});
+
+test('holds cross-file host conflicts for review without suppressing a different store', async (t) => {
+  const input = await files(t);
+  const earlier = product(BEFORE, [variant(5, 11, false)]);
+  const later = product(AFTER, [variant(5, 9, true)]);
+  const www = 'www.' + STORE;
+  const report = await input.compare(
+    [{ ...earlier, storeDomain: www }, { ...earlier, storeDomain: 'beta.example' }],
+    [later, { ...later, storeDomain: 'beta.example' }],
+  );
+  assert.deepEqual(report.variants[0].reviewReasons, ['store_alias_conflict']);
+  assert.equal(report.variants[0].status, 'review');
+  assert.deepEqual(report.variants[0].changes, []);
+  assert.deepEqual(report.variants[1].changes, ['price_drop', 'restock']);
+  assert.equal(report.summary.changedPairs, 1);
+  assert.equal(report.summary.reviewPairs, 1);
+  assert.equal(report.summary.changes.price_drop, 1);
+  assert.equal(report.summary.changes.restock, 1);
+
+  const watched = await input.compare([earlier], [later], [{ storeDomain: www, variantId: 5 }]);
+  assert.deepEqual(watched.variants[0].reviewReasons, ['watch_store_alias_conflict']);
+  assert.equal(watched.variants[0].status, 'review');
+  assert.equal(watched.summary.changedPairs, 0);
+
+  const mismatch = await input.compare(snapshot(BEFORE, [earlier], { storeDomain: www }), snapshot(AFTER, [later]));
+  assert.ok(mismatch.variants[0].reviewReasons.includes('variant_outside_snapshot_store'));
+  assert.equal(mismatch.summary.changedPairs, 0);
+  assert.equal(mismatch.coverage.before.reviewReasons.product_outside_snapshot_store, 1);
+});
+
+test('uses exact product URL hosts when the exporter normalizes the store field', async (t) => {
+  const input = await files(t);
+  const url = 'https://www.alpha.example/products/everyday-shoe';
+  const earlier = product(BEFORE, [variant(5, 11, false)], { url });
+  const later = product(AFTER, [variant(5, 9, true)], { url: url + '?omit=this' });
+  const watch = [{ storeDomain: 'WWW.Alpha.example.', variantId: 5 }];
+  const good = await input.compare(snapshot(BEFORE, [earlier]), snapshot(AFTER, [later]), watch);
+  assert.deepEqual(good.variants[0].changes, ['price_drop', 'restock']);
+  assert.equal(good.variants[0].after.sourceUrl, url + '?variant=5');
+  assert.equal(good.summary.reviewPairs, 0);
+
+  for (const different of [undefined, 'https://alpha.example/products/everyday-shoe']) {
+    const conflict = await input.compare([earlier], [{ ...later, url: different }]);
+    assert.deepEqual(conflict.variants[0].reviewReasons, ['store_alias_conflict']);
+    assert.equal(conflict.summary.changedPairs, 0);
+  }
+  const watched = await input.compare([earlier], [later], [{ storeDomain: STORE, variantId: 5 }]);
+  assert.deepEqual(watched.variants[0].reviewReasons, ['watch_store_alias_conflict']);
+  assert.deepEqual(watched.variants[0].changes, []);
+});
+
+test('a conflicting or malformed product URL cannot create alerts or pass through to a report', async (t) => {
+  const input = await files(t);
+  const before = [product(BEFORE, [variant(5)])];
+  for (const url of ['https://other.example/products/avoid?look=here', 'https://alpha.example@other.example/',
+    'https://other.example@alpha.example/', 'https://alpha.example:8080/', 'javascript:invalid', 12]) {
+    const report = await input.compare(before, [product(AFTER, [variant(5, 8, false)], { url })]);
+    const [row] = report.variants;
+    assert.equal(row.status, 'review');
+    assert.deepEqual(row.changes, []);
+    assert.ok(row.reviewReasons.includes('after_invalid_product_host'));
+    assert.equal(row.after.sourceUrl, null);
+    assert.doesNotMatch(JSON.stringify(report), /other\.example|javascript:|look=here/);
+  }
 });
 
 test('a watch file limits both rows and change counts to the requested pairs', async (t) => {
