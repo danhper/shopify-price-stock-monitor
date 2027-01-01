@@ -17,11 +17,80 @@ function product(productId, price = 80, available = true, storeDomain = example)
     recordType: 'product',
     productId,
     storeDomain,
+    url: 'https://' + storeDomain + '/products/shoe-' + productId,
     title: 'Shoe ' + productId,
     currency: 'USD',
     variants: [{ id: productId * 10, sku: 'SKU-' + productId, price, available }],
   };
 }
+
+const switched = (id = 1, price = 50, available = true) => ({
+  ...product(id, price, available),
+  url: 'https://www.example.org/products/shoe-' + id,
+});
+
+test('aliases in the same request fail before deduplication hides a storefront', async (t) => {
+  const directory = await setup(t);
+  for (const stores of ['example.org,www.example.org', 'https://WWW.example.org/,example.org.']) {
+    const result = await check(directory, fixture([]), ['--stores', stores]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /separate/i);
+    assert.deepEqual(result.requests, []);
+  }
+});
+
+test('a different or unknown host in either saved layer stops before spending', async (t) => {
+  const directory = await setup(t);
+  const file = path.join(directory, example + '.json');
+  for (const old of [
+    [switched()], [], [null],
+    { products: [product(1), switched(2)] },
+    { products: [{ ...product(1), url: undefined }] },
+    { products: [product(1)], storeHost: 'www.example.org' },
+    { products: [product(1)], incomplete: true, schemaVersion: 2, lastCompleteSnapshot: [switched()] },
+    { products: [product(1)], lastCompleteSnapshot: { products: [switched()] } },
+  ]) {
+    const bytes = JSON.stringify(old);
+    await writeFile(file, bytes);
+    const result = await check(directory, fixture([product(1, 65, false)]));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /storefront host/i);
+    assert.deepEqual(result.requests, []);
+    assert.equal(await readFile(file, 'utf8'), bytes);
+  }
+});
+
+test('legacy www rows prove the exact host and continue price and stock history', async (t) => {
+  const directory = await setup(t);
+  const file = path.join(directory, example + '.json');
+  await writeFile(file, JSON.stringify({ storeDomain: example, products: [switched(1, 80, false)] }));
+  const env = { STORE_URLS: 'https://WWW.Example.org./', SLACK_WEBHOOK_URL: 'https://hooks.example.org/test' };
+  const result = await check(directory, fixture([switched()]), [], env);
+  const store = reportFrom(result).stores[0];
+  assert.equal(store.storeHost, 'www.example.org');
+  assert.deepEqual(store.diff.events.map(e => e.type), ['price_drop', 'restock']);
+  const saved = await readFile(file, 'utf8');
+  assert.equal(JSON.parse(saved).storeHost, store.storeHost);
+  const wrong = await check(directory, fixture([product(1, 45)]));
+  assert.equal(wrong.status, 1);
+  assert.deepEqual(wrong.requests, []);
+  assert.equal(await readFile(file, 'utf8'), saved);
+});
+
+test('wrong, missing or mixed response hosts never send alerts or advance a baseline', async (t) => {
+  const directory = await setup(t);
+  const file = path.join(directory, example + '.json');
+  const saved = JSON.stringify({ products: [product(1, 80, false)] });
+  await writeFile(file, saved);
+  for (const rows of [[switched()], [product(1), switched(2)], [{ ...product(1), url: null }]]) {
+    const result = await check(directory, fixture(rows), [], { SLACK_WEBHOOK_URL: 'https://hooks.example.org/test' });
+    assert.equal(result.status, 1);
+    assert.equal(apifyStarts(result.requests).length, 1);
+    assert.match(result.stderr, /storefront host/i);
+    assert.ok(result.requests.every(({ url }) => new URL(url).hostname === 'api.apify.com'));
+    assert.equal(await readFile(file, 'utf8'), saved);
+  }
+});
 
 function products(count, storeDomain = example) {
   return Array.from({ length: count }, (_, index) => product(index + 1, 80, true, storeDomain));
@@ -147,7 +216,7 @@ test('demo and cost preview work offline', async () => {
   assert.equal(diff.summary.restocks, 1);
   assert.equal(diff.events[0].sku, 'LIN-OLV-M');
 
-  const config = buildConfig(['--stores', 'https://www.example.org,example.org.,example.com',
+  const config = buildConfig(['--stores', 'https://www.example.org,WWW.example.org.,example.com',
     '--max-products', '20', '--collection', 'sale', '--dry-run'], {});
   const result = await runMonitor(config);
   assert.equal(result.estimatedMaxCostUsd, 0.032);
@@ -188,7 +257,7 @@ test('the fictional comparison and both Actor sample names never start runs or s
 test('retired sites, sample domains and mixed lists fail before billing', async (t) => {
   const directory = await setup(t);
   for (const input of [
-    '', 'allbirds.com', 'https://WWW.ALLBIRDS.COM./private?token=secret',
+    '', '.example.org', 'www..example.org', 'example..org', 'bad-.example.org', 'allbirds.com', 'https://WWW.ALLBIRDS.COM./private?token=secret',
     'regional.shop.allbirds.com', 'https://%61llbirds.com', example + ',shop.allbirds.com',
     'http://' + example, 'demo.example', 'other.demo.signalbeam.example', 'not-demo.signalbeam.dev',
     'demo.signalbeam.example', 'www.demo.signalbeam.dev', 'demo.signalbeam.example,' + example,

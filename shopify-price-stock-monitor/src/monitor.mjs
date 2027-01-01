@@ -11,11 +11,13 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  checkedHost,
   diffSnapshots,
   formatDiscordPayload,
   formatSlackBlocks,
   getCompleteSnapshot,
   shouldPreserveBaseline,
+  snapshotStoreHost,
 } from './diff.mjs';
 
 const APIFY_API_BASE = 'https://api.apify.com/v2';
@@ -57,6 +59,10 @@ function booleanSetting(value, name) {
 }
 
 export function normalizeStoreDomain(raw) {
+  return normalizeStoreHost(raw)?.replace(/^www\./, '') || null;
+}
+
+function normalizeStoreHost(raw) {
   // Reject paths and credentials before URL parsing can erase evidence of them.
   if (typeof raw !== 'string' || /[\p{Cc}\p{Cf}]/u.test(raw) ||
       !/^(?:https:\/\/)?[^\s\\/:?#@%]+\/?$/i.test(raw.trim())) return null;
@@ -66,7 +72,7 @@ export function normalizeStoreDomain(raw) {
     const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     const url = new URL(withProto);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-    return url.hostname.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '') || null;
+    return checkedHost(url.hostname);
   } catch {
     return null;
   }
@@ -204,7 +210,7 @@ function hasProducts(snapshot) {
   return Array.isArray(snapshot) || Array.isArray(snapshot?.products);
 }
 
-async function loadSnapshot(filePath, storeDomain) {
+async function loadSnapshot(filePath, storeDomain, storeHost) {
   try {
     const snapshot = JSON.parse(await fs.readFile(filePath, 'utf-8'));
     if (!hasProducts(snapshot) ||
@@ -217,6 +223,7 @@ async function loadSnapshot(filePath, storeDomain) {
       if (conflicts(saved) || (saved.products ?? saved).some(conflicts)) {
         throw new Error('Cannot compare a synthetic or different storefront baseline. Use a separate snapshot directory.');
       }
+      snapshotStoreHost(saved, storeHost);
     }
     if (!snapshot.incomplete || snapshot.schemaVersion === 2) return snapshot;
 
@@ -297,7 +304,8 @@ export async function runMonitor(config) {
 
   const storeByDomain = new Map();
   for (const raw of config.storeUrls) {
-    const domain = normalizeStoreDomain(raw);
+    const host = normalizeStoreHost(raw);
+    const domain = host?.replace(/^www\./, '');
     if (!domain) throw new Error('Use only domains or HTTPS roots in --stores. For a collection, supply its handle via --collection.');
     const url = raw.trim();
     if (domain === SAMPLE_STORE || domain === SAMPLE_ALIAS) {
@@ -308,9 +316,10 @@ export async function runMonitor(config) {
       throw new Error('This domain is unavailable for monitoring. Use --demo or choose a permitted storefront.');
     }
     const scheme = /^https?:\/\//i.test(url);
-    const parsed = new URL(scheme ? url : 'https://' + url);
     if (!storeByDomain.has(domain)) {
-      storeByDomain.set(domain, scheme ? parsed.origin : parsed.hostname);
+      storeByDomain.set(domain, scheme ? 'https://' + host : host);
+    } else if (normalizeStoreHost(storeByDomain.get(domain)) !== host) {
+      throw new Error('Monitor different storefront hosts in separate runs with separate snapshot directories.');
     }
   }
   const storeDomains = [...storeByDomain.keys()];
@@ -358,7 +367,8 @@ export async function runMonitor(config) {
     : config.snapshotDir;
   const stores = await Promise.all(storeDomains.map(async (storeDomain) => {
     const snapshotPath = toSnapshotFilePath(scope, storeDomain);
-    return { storeDomain, snapshotPath, previous: await loadSnapshot(snapshotPath, storeDomain) };
+    const storeHost = normalizeStoreHost(storeByDomain.get(storeDomain));
+    return { storeDomain, storeHost, snapshotPath, previous: await loadSnapshot(snapshotPath, storeDomain, storeHost) };
   }));
 
   const token = config.apifyToken;
@@ -381,7 +391,7 @@ export async function runMonitor(config) {
     }
 
     const capturedAt = new Date().toISOString();
-    const results = stores.map(({ storeDomain, snapshotPath, previous }) => {
+    const results = stores.map(({ storeDomain, storeHost, snapshotPath, previous }) => {
       const products = [...catalogs.get(storeDomain).values()];
       const capped = products.length === maxProductsPerStore;
       const snapshot = {
@@ -389,6 +399,7 @@ export async function runMonitor(config) {
         actorId: ACTOR_ID,
         mode: 'catalog_only',
         storeDomain,
+        storeHost,
         capturedAt,
         ...(config.collectionHandle ? { collectionHandle: config.collectionHandle } : {}),
         runId: run.id,
@@ -416,6 +427,7 @@ export async function runMonitor(config) {
         snapshot,
         report: {
           storeDomain,
+          storeHost,
           snapshotPath,
           coverage,
           snapshotAction,

@@ -80,7 +80,9 @@ To test the alert rules offline, run `node --test shopify-price-stock-monitor/te
 2. For **paid live checks**, replace the demo URL with one permitted HTTPS root. In the request JSON, set `authorizedSources` to `true` only after confirming the written permissions above. Keep `inStockOnly` off. At $0.0008 per product, the 10-product limit costs up to $0.008 per run or $0.24 over 30 runs. The request URL sets a [shared Apify cap](https://docs.apify.com/api/v2/actor-run-sync-get-dataset-items-post) of `maxTotalChargeUsd=0.01`. Review both limits and any platform costs. Inspect Apify Runs before retrying a timeout.
 3. Choose a Slack credential and channel. Check the daily schedule and time zone before publishing. **Manual live tests can incur charges and do not save the baseline.** [n8n saves static data](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/) after successful triggered runs. The first scheduled live check for each store starts silently.
 
-The workflow matches store, product ID and variant ID in consecutive samples. Price alerts require a change of at least 0.01 in the same known currency. Stock alerts require two explicit availability values. A gap breaks the comparison. “First seen” means the product was absent from the last 500 remembered IDs. The template compares up to 500 products per store. A capped sample can include older products. Use the CLI for larger catalogs or removal checks.
+The workflow matches the exact host, product ID and variant ID in consecutive samples. Switching to or from `www` or upgrading from a version that saved no host starts a new silent baseline. Missing or mixed product hosts break that store’s history. Other stores continue independently.
+
+Price alerts require a change of at least 0.01 in the same known currency. Stock alerts require two explicit availability values. A gap breaks the comparison. “First seen” means the product was absent from the last 500 remembered IDs. The template compares up to 500 products per store. A capped sample can include older products. Use the CLI for larger catalogs or removal checks.
 
 ### Fictional ATS demo in n8n
 

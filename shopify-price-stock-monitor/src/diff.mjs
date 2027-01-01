@@ -69,6 +69,47 @@ export function normalizeSnapshot(input) {
   };
 }
 
+const HOST_ERROR = 'Unknown or conflicting storefront host. Use a separate snapshot directory for each exact host.';
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export function checkedHost(value) {
+  const host = typeof value === 'string' && value.toLowerCase().replace(/\.+$/, '');
+  if (!host || host.length > 253 || !host.replace(/^www\./, '').includes('.') || !host.split('.').every(part => hostLabel.test(part))) {
+    throw new Error(HOST_ERROR);
+  }
+  return host;
+}
+
+// The Actor removes www from storeDomain, but product URLs retain the actual source.
+// The CLI requires that evidence even for legacy snapshots. Standalone, URL-free
+// examples can still compare by domain alone.
+export function snapshotStoreHost(input, expectedHost) {
+  if (!input) return null;
+  const { storeDomain, products } = normalizeSnapshot(input);
+  if (expectedHost && !products.length) throw new Error(HOST_ERROR);
+  const domain = storeDomain == null ? null : checkedHost(storeDomain);
+  let host = expectedHost ?? null;
+  if (input.storeHost !== undefined) {
+    const declared = checkedHost(input.storeHost);
+    if (host && host !== declared) throw new Error(HOST_ERROR);
+    host = declared;
+  }
+  const requireUrls = Boolean(host) || products.some(product => product.url !== undefined);
+  for (const product of products) {
+    if (product.storeDomain !== undefined && checkedHost(product.storeDomain) !== domain) throw new Error(HOST_ERROR);
+    if (!requireUrls) continue;
+    const url = product.url;
+    const match = typeof url === 'string' && !/[\\\s\p{Cc}\p{Cf}]/u.test(url) &&
+      /^https:\/\/([a-z0-9.-]{1,253})(?:\/|$)/i.exec(url);
+    if (!match) throw new Error(HOST_ERROR);
+    const observed = checkedHost(match[1]);
+    if (host && host !== observed) throw new Error(HOST_ERROR);
+    host = observed;
+  }
+  if (domain && host && host !== domain && host !== 'www.' + domain) throw new Error(HOST_ERROR);
+  return host ?? (products.length ? domain : null);
+}
+
 export function getCompleteSnapshot(snapshot) {
   return snapshot?.incomplete ? snapshot.lastCompleteSnapshot ?? null : snapshot ?? null;
 }
@@ -171,8 +212,12 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       ? options.minPriceDelta
       : 0.01;
 
+  const sources = [currentInput, previousInput, previousInput?.lastCompleteSnapshot];
+  const hosts = new Set(sources.map(source => snapshotStoreHost(source)).filter(Boolean));
+  if (hosts.size > 1) throw new Error(HOST_ERROR);
+  const [storeHost] = hosts;
   const current = normalizeSnapshot(currentInput);
-  const synthetic = [currentInput, previousInput, previousInput?.lastCompleteSnapshot].some(isSyntheticSnapshot);
+  const synthetic = sources.some(isSyntheticSnapshot);
   const storeDomain = current.storeDomain ?? normalizeSnapshot(previousInput).storeDomain ?? 'unknown-store';
 
   // First run: establish baseline without emitting false alerts
@@ -181,6 +226,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       ...(synthetic ? { synthetic: true } : {}),
       storeDomain,
       isBaseline: true,
+      storeHost,
       previousCapturedAt: null,
       currentCapturedAt: current.capturedAt,
       previousProductCount: 0,
@@ -408,6 +454,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
     ...(synthetic ? { synthetic: true } : {}),
     storeDomain,
     isBaseline: false,
+    storeHost,
     previousCapturedAt: previous.capturedAt,
     currentCapturedAt: current.capturedAt,
     previousProductCount: previousCount,
@@ -481,7 +528,7 @@ export function formatMarkdownSummary(diffResult, options = {}) {
   const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
 
   const lines = [];
-  lines.push(bold(`${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Catalog Monitor — ${storeDomain}`));
+  lines.push(bold(`${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Catalog Monitor — ${diffResult.storeHost ?? storeDomain}`));
 
   if (diffResult.isBaseline) {
     const label = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
@@ -553,18 +600,19 @@ export function formatSlackBlocks(diffResult, options = {}) {
   const maxItemsPerSection = options.maxItemsPerSection ?? 8;
   const { storeDomain, summary, events, previousProductCount, currentProductCount } = diffResult;
 
+  const host = diffResult.storeHost ?? storeDomain;
   const baselineLabel = diffResult.currentIncomplete ? 'Sample baseline' : 'Baseline';
   const title = diffResult.synthetic ? 'Fictional example — Shopify Monitor' : 'Shopify Monitor';
   const fallbackText = diffResult.isBaseline
-    ? `${title} (${storeDomain}): ${baselineLabel} saved (${currentProductCount} products).`
-    : `${title} (${storeDomain}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
+    ? `${title} (${host}): ${baselineLabel} saved (${currentProductCount} products).`
+    : `${title} (${host}): ${summary.totalEvents} changes (${summary.priceDrops} drops, ${summary.restocks} restocks, ${summary.outOfStock} OOS).`;
 
   const blocks = [
     {
       type: 'header',
       text: {
         type: 'plain_text',
-        text: `${title}: ${storeDomain}`,
+        text: `${title}: ${host}`,
         emoji: true,
       },
     },
@@ -678,7 +726,7 @@ export function formatDiscordPayload(diffResult, options = {}) {
   return {
     embeds: [
       {
-        title: `${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Price & Stock Monitor — ${diffResult.storeDomain}`,
+        title: `${diffResult.synthetic ? 'Fictional example — ' : ''}Shopify Price & Stock Monitor — ${diffResult.storeHost ?? diffResult.storeDomain}`,
         description: markdown.slice(0, 4000),
         color,
         footer: {
