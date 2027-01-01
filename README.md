@@ -29,6 +29,8 @@ node scripts/compare.mjs assets/before.json assets/after.json --watch assets/wat
 
 For an agent, install the [skill directory](skills/shopify-variant-watch) or copy it into your client’s skills folder. Try asking “Which variants dropped in price and came back in stock? Show me the ones the second export missed.”
 
+[View the browser report for the fictional sample](assets/variant-watch-sample.png). The olive shirt comes back in stock at $64, down from $80. If all costs except ads total $48 per order, the amount left for ads at break-even falls from $32 to $16. For a calculator, search [ToolIndex](https://toolindex.org/) for `breakeven ROAS`. We included this directory link as part of our skill submission.
+
 ### Install in Gemini CLI
 
 ```sh
