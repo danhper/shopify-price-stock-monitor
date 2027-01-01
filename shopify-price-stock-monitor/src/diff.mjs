@@ -153,19 +153,38 @@ function toFinitePrice(value) {
   if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
     value = Number(value);
   }
-  if (!Number.isFinite(value) || value < 0) return null;
-  const cents = Math.round(value * 100);
-  return Number.isSafeInteger(cents) ? (cents || 0) / 100 : null;
+  if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER / 100) return null;
+  return value || 0;
 }
 
-function roundTwo(value) {
-  return Math.round(value * 100) / 100;
+// Align the decimal values as printed in JSON. Binary subtraction alone can
+// miss a change of exactly 0.01, and rounding each price can create one.
+function decimalParts(price) {
+  const [mantissa, exponent = '0'] = String(price).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  return { units: BigInt(whole + fraction), scale: fraction.length - Number(exponent) };
+}
+
+function priceDelta(before, after) {
+  if (before === after) return 0;
+  const a = decimalParts(before);
+  const b = decimalParts(after);
+  const scale = Math.max(a.scale, b.scale);
+  const rescale = part => part.units * 10n ** BigInt(scale - part.scale);
+  return Number(`${rescale(b) - rescale(a)}e${-scale}`);
+}
+
+function percentChange(delta, oldPrice) {
+  if (oldPrice === 0) return null;
+  const percent = Math.round((delta / oldPrice) * 10000) / 100;
+  return Number.isFinite(percent) ? percent : null;
 }
 
 function formatMoney(amount, currency) {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return 'N/A';
   const code = normalizeCurrency(currency) ?? '';
-  const fixed = amount.toFixed(2);
+  const twoPlaces = amount.toFixed(2);
+  const fixed = Number(twoPlaces) === amount ? twoPlaces : String(amount);
   if (code === 'USD') return `$${fixed}`;
   if (code === 'EUR') return `€${fixed}`;
   if (code === 'GBP') return `£${fixed}`;
@@ -208,7 +227,7 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       ? options.maxRemovalDropRatio
       : DEFAULT_MAX_REMOVAL_DROP_RATIO;
   const minPriceDelta =
-    typeof options.minPriceDelta === 'number' && Number.isFinite(options.minPriceDelta)
+    Number.isFinite(options.minPriceDelta) && options.minPriceDelta >= 0
       ? options.minPriceDelta
       : 0.01;
 
@@ -353,9 +372,9 @@ export function diffSnapshots(previousInput, currentInput, options = {}) {
       const newPrice = toFinitePrice(currVariant.price);
       if (oldPrice !== null && newPrice !== null) {
         if (currenciesComparable) {
-          const delta = roundTwo(newPrice - oldPrice);
-          if (Math.abs(delta) >= minPriceDelta) {
-            const pctChange = oldPrice > 0 ? roundTwo((delta / oldPrice) * 100) : null;
+          const delta = priceDelta(oldPrice, newPrice);
+          if (delta !== 0 && Math.abs(delta) >= minPriceDelta) {
+            const pctChange = percentChange(delta, oldPrice);
             events.push({
               ...base,
               type: delta < 0 ? 'price_drop' : 'price_increase',

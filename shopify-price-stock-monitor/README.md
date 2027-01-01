@@ -79,6 +79,8 @@ Product links and market paths such as `/en-gb` are rejected. For a single colle
 
 A price alert requires two nonnegative prices and matching three-letter currency codes. When either code is missing or changes, each store’s JSON report shows how many variant comparisons it skipped in `diff.summary.priceComparisonsSkippedCurrency`. The monitor still reports changes between explicit in-stock and sold-out values.
 
+The monitor alerts when the price changes by at least 0.01 in the store’s currency. It compares the original amounts and keeps extra decimal places in the alert. A move from KWD 10.004 to 10.006 stays below the threshold. The next move from 10.006 to 10.016 triggers an alert.
+
 ## Daily checks with GitHub Actions
 
 1. Use the template to make a **private** copy. Open **Daily Shopify Price & Stock Monitor** and run it with **live** unchecked to try the offline demo.
