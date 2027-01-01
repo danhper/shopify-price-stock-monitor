@@ -362,6 +362,52 @@ describe('diffSnapshots — currency and price safety', () => {
     assert.equal(diff.events[0].newPrice, 80.5);
   });
 
+  const sample = (price, available = true) => [makeProduct(1, {
+    currency: 'KWD',
+    variants: [{ id: 101, price, compareAtPrice: 12.125, available }],
+  })];
+
+  it('compares the actual price difference before formatting, independently of stock', () => {
+    const small = diffSnapshots(sample('10.004', false), sample(10.006));
+    assert.deepEqual(small.events.map(e => e.type), ['restock']);
+    assert.equal(small.events[0].price, 10.006);
+    assert.match(formatMarkdownSummary(small), /KWD 10\.006/);
+    assert.equal(diffSnapshots(sample(10.006), sample(10.004)).events.length, 0);
+    assert.equal(diffSnapshots(sample(10.006), sample(10.01599)).events.length, 0);
+  });
+
+  it('reports exact decimal threshold crossings and shows the observed amounts on every channel', () => {
+    const up = diffSnapshots(sample('10.006'), sample(10.016));
+    assert.equal(up.events.length, 1);
+    assert.equal(up.events[0].type, 'price_increase');
+    assert.equal(up.events[0].oldPrice, 10.006);
+    assert.equal(up.events[0].newPrice, 10.016);
+    assert.equal(up.events[0].priceDelta, 0.01);
+    assert.equal(up.events[0].compareAtPrice, 12.125);
+    for (const output of [formatMarkdownSummary(up), formatDiscordPayload(up).embeds[0].description,
+      JSON.stringify(formatSlackBlocks(up))]) {
+      assert.match(output, /KWD 10\.006 → \*{1,2}KWD 10\.016\*{1,2}/);
+    }
+    const down = diffSnapshots(sample(10.016), sample('10.006'));
+    assert.equal(down.events[0].type, 'price_drop');
+    assert.equal(down.events[0].priceDelta, -0.01);
+    assert.equal(diffSnapshots(sample(10.006), sample(10.017)).events[0].priceDelta, 0.011);
+  });
+
+  it('allows smaller custom thresholds without ever alerting on an unchanged price', () => {
+    const options = { minPriceDelta: 0.001 };
+    assert.equal(diffSnapshots(sample(10.004), sample(10.005), options).events[0].priceDelta, 0.001);
+    assert.equal(diffSnapshots(sample(10.004), sample(10.0049), options).events.length, 0);
+    assert.equal(diffSnapshots(sample(10), sample(10), { minPriceDelta: 0 }).events.length, 0);
+    assert.equal(diffSnapshots(sample(10), sample(10.001), { minPriceDelta: -1 }).events.length, 0);
+    const tiny = diffSnapshots(sample(1e-7), sample(2e-7), { minPriceDelta: 0 });
+    assert.equal(tiny.events[0].priceDelta, 1e-7);
+    assert.equal(tiny.events[0].pctChange, 100);
+    const extreme = diffSnapshots(sample(Number.MIN_VALUE), sample(10));
+    assert.equal(extreme.events[0].pctChange, null);
+    assert.doesNotMatch(formatMarkdownSummary(extreme), /Infinity|NaN/);
+  });
+
   it('preserves valid zero prices and rejects whitespace, booleans, and non-decimal strings', () => {
     const prev = makeSnapshot([
       makeProduct(1, {
