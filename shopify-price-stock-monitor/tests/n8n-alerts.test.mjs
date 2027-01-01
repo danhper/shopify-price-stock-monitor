@@ -95,7 +95,7 @@ test('the sample reports a price drop, a restock and a stockout only for matchin
 
 test('store, product and variant IDs isolate rows with reused titles or SKUs', () => {
   const run = monitor();
-  const other = product({ available: true }, { storeDomain: 'other.test' });
+  const other = product({ available: true }, { storeDomain: 'other.test', url: 'https://other.test/products/linen-shirt' });
   run(product(), other);
   const [result, unchanged] = run(product({ id: 99, price: 1, available: true }), other);
   assert.equal(result.hasAlerts, false);
@@ -104,6 +104,47 @@ test('store, product and variant IDs isolate rows with reused titles or SKUs', (
   assert.equal(added.alertCount, 1);
   assert.match(added.slackText, /First seen in sample \(from USD 80\.00\)/);
   assert.doesNotMatch(added.slackText, /Out of stock|Back in stock/);
+});
+
+test('switching the exact host starts over and discards even previously seen product IDs', () => {
+  const run = monitor();
+  const www = { url: 'https://www.shop.test/products/linen-shirt' };
+  run(product(), product({}, { productId: 8 }));
+  const [baseline] = run(product({ price: 10, available: true }, www));
+  assert.equal(baseline.storeHost, 'www.shop.test');
+  assert.equal(baseline.isBaseline, true);
+  assert.equal(baseline.hasAlerts, false);
+  const [same] = run(product({}, www), product({}, { productId: 8, ...www }));
+  assert.equal(same.alertCount, 3);
+  assert.match(same.slackText, /First seen/);
+  assert.match(same.slackText, /Monitor — www\.shop\.test/);
+  const [back] = run(product({ price: 10, available: true }));
+  assert.equal(back.isBaseline, true);
+  assert.equal(back.hasAlerts, false);
+});
+
+test('a hostless compact history restarts quietly even when IDs match', () => {
+  const run = monitor({ shopifyBaselines: { 'shop.test': { products: before, seenProductIds: [before[0].productId] } } });
+  const [first] = run(...after);
+  assert.equal(first.isBaseline, true);
+  assert.equal(first.hasAlerts, false);
+  assert.equal(run(...before)[0].alertCount, 3);
+});
+
+test('unusable or mixed host rows clear only that store and cannot trigger a comparison', () => {
+  const other = { storeDomain: 'other.test', url: 'https://other.test/products/linen-shirt' };
+  for (const url of [
+    null, undefined, 'http://shop.test/a', 'https://shop.test.attacker.test/', 'https://shop.test@other.test/a',
+    'https://www.shop.test/a', 'https://shop.test:123/a', 'https://other.test/a',
+  ]) {
+    const run = monitor();
+    run(product(), product({}, other));
+    const result = run(product({ price: 1 }), product({}, { productId: 8, url }), product({ price: 10 }, other));
+    assert.equal(result.length, 1);
+    assert.equal(result[0].storeHost, 'other.test');
+    assert.equal(result[0].alertCount, 1);
+    assert.equal(run(product({ price: 5 }))[0].isBaseline, true);
+  }
 });
 
 test('malformed or duplicate identities cannot set a baseline or trigger comparisons', () => {
@@ -194,11 +235,13 @@ test('Slack links use verified storefront paths and labels cannot inject mention
   run(product());
   const attack = '<!channel> @here <@U111> `foo`\n<https://evil.example|go> *fake* & more';
   const [unsafe] = run(product({ available: true, title: attack, sku: attack }, {
-    title: attack, url: 'https://evil.example/products/linen-shirt',
+    title: attack, url: 'https://shop.test/products/incorrect-handle',
   }));
   assert.doesNotMatch(unsafe.slackText, /[<>@]|evil\.example|\*fake\*|\nfoo/);
   assert.match(unsafe.slackText, /&amp; more/);
-  const [safe] = run(product({}, { url: 'https://www.shop.test/products/linen-shirt' }));
+  const www = { url: 'https://www.shop.test/products/linen-shirt' };
+  assert.equal(run(product({ available: true }, www))[0].isBaseline, true);
+  const [safe] = run(product({}, www));
   assert.match(safe.slackText, /<https:\/\/www\.shop\.test\/products\/linen-shirt\?variant=31\|Linen shirt \(Olive \/ M\)>/);
   assert.deepEqual(run(product({}, { storeDomain: 'demo.example>\n<!channel>' })), []);
 });

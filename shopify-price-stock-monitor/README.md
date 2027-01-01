@@ -63,6 +63,8 @@ Use [Shopify Variant Watch](../skills/shopify-variant-watch/SKILL.md) for a free
 
 ## How the baseline works
 
+Use the **same exact host** every time. For example, `shop.test` and `www.shop.test` need separate runs and separate `--snapshot-dir` paths. The CLI checks both the latest sample and any retained complete catalog before starting a paid run. Older snapshots work if the product URLs confirm the host. If they’re missing or disagree, keep those files and start in a fresh directory. An unexpected host in a new export also stops delivery and snapshot updates, but the run may already have incurred charges.
+
 A successful check reaching the product limit is a **sample**. For example, 25 products at the exact $0.02 ceiling can use the entire budget. The first check saves those products, and later checks report price and stock changes for products observed in consecutive checks. Product order and sample membership can change. Samples keep any previous complete catalog available for future complete comparisons.
 
 Catalog additions and removals require a complete previous catalog and a complete current catalog. A drop of more than 40% from the previous complete catalog withholds both alerts and keeps that catalog available. Price and stock changes on products observed in both checks can still be reported.

@@ -59,6 +59,16 @@ function makeSnapshot(products, overrides = {}) {
 }
 
 describe('diffSnapshots — core change detection', () => {
+  it('keeps the exact product host consistent across every observation, including the last complete catalog', () => {
+    const www = makeProduct(1);
+    const root = makeProduct(1, { url: 'https://fixture.example/products/product-1' });
+    for (const [old, current] of [
+      [[root], [www]], [[www], [root]], [null, [root, www]],
+      [{ products: [www], incomplete: true, lastCompleteSnapshot: [root] }, [www]],
+      [[www], [{ ...www, url: 'https://shop.test/products/product-1' }]],
+    ]) assert.throws(() => diffSnapshots(old, current), /storefront host/i);
+    assert.equal(diffSnapshots([www], [www]).summary.totalEvents, 0);
+  });
   it('returns baseline report with zero alerts when no previous snapshot exists', () => {
     const current = makeSnapshot([makeProduct(1), makeProduct(2)]);
     const diff = diffSnapshots(null, current);
@@ -233,7 +243,7 @@ describe('diffSnapshots — CRITICAL removal suppression guards', () => {
 
 describe('formatters — Slack, Discord, and Markdown', () => {
   it('carries fictional labels into previews, events and every alert format', () => {
-    const row = makeProduct(1, { storeDomain: 'shop.test' });
+    const row = makeProduct(1, { storeDomain: 'shop.test', url: 'https://shop.test/products/product-1' });
     const next = { ...row, variants: [{ ...row.variants[0], price: 75 }] };
     const diff = diffSnapshots([{ ...row, synthetic: true }], [next]);
     assert.equal(diff.synthetic, true);
